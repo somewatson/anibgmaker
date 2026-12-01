@@ -1235,72 +1235,130 @@ class ShapesTheme extends Theme {
         particle.y += particle.vy * audioBoost;
         if (particle.x < 0 || particle.x > width) particle.vx *= -1;
         if (particle.y < 0 || particle.y > height) particle.vy *= -1;
+        particle.angle += particle.rotationSpeed * audioBoost; // steady spin
     }
     draw(ctx, particle, width, height) {
-        const side = particle.size * 5;
+        const t = Date.now() * 0.001;
+        // gentle size pulse so the field feels alive rather than static
+        const pulse = 1 + Math.sin(t * 2 + particle.z * 5) * 0.12;
+        const side = particle.size * 6 * pulse;
+        const color = particle.color;
+        const type = particle.shapeType;
+
         ctx.save();
         ctx.translate(particle.x, particle.y);
-        ctx.rotate(particle.angle + Date.now() * 0.001 * particle.rotationSpeed);
+        ctx.rotate(particle.angle);
 
-        ctx.shadowBlur = 10;
-        ctx.shadowColor = particle.color;
-        ctx.fillStyle = particle.color;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+        ctx.fillStyle = color;
+        ctx.shadowBlur = 8;
+        ctx.shadowColor = color;
+        ctx.strokeStyle = withAlpha('#ffffff', 0.5);
         ctx.lineWidth = 1;
+        let glint = false;
 
-        // Track whether we filled a path so we can add a delicate white rim
-        let needsStroke = true;
-
-        if (particle.shapeType === 0) {
+        if (type === 0) {
+            // filled regular polygon with a crisp white rim + core dot
             ctx.beginPath();
             ctx.moveTo(0, 0);
             for (let i = 1; i <= particle.sides; i++) {
-                const angle = (i * 2 * Math.PI) / particle.sides;
-                ctx.lineTo(side * Math.cos(angle), side * Math.sin(angle));
+                const a = (i * 2 * Math.PI) / particle.sides;
+                ctx.lineTo(side * Math.cos(a), side * Math.sin(a));
             }
             ctx.closePath();
             ctx.fill();
-        } else if (particle.shapeType === 1) {
+            ctx.stroke();
+            glint = true;
+        } else if (type === 1) {
+            // 5-point star
             ctx.beginPath();
             for (let i = 0; i < 10; i++) {
                 const r = i % 2 === 0 ? side : side / 2;
-                const angle = (i * Math.PI) / 5;
-                ctx.lineTo(r * Math.cos(angle), r * Math.sin(angle));
+                const a = (i * Math.PI) / 5;
+                ctx.lineTo(r * Math.cos(a), r * Math.sin(a));
             }
             ctx.closePath();
             ctx.fill();
-        } else if (particle.shapeType === 2) {
+            ctx.stroke();
+            glint = true;
+        } else if (type === 2) {
+            // ellipse with a subtle inner shading for a 3D read
             ctx.beginPath();
             ctx.ellipse(0, 0, side, side / 2, 0, 0, Math.PI * 2);
             ctx.fill();
-        } else if (particle.shapeType === 3) {
-            // Hollow ring: stronger colored stroke plus inner glow dot
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = withAlpha(color, 0.55);
+            ctx.beginPath();
+            ctx.ellipse(-side * 0.22, -side * 0.14, side * 0.5, side * 0.26, 0, 0, Math.PI * 2);
+            ctx.fill();
+        } else if (type === 3) {
+            // energy ring: colored stroke + orbiting satellite dot
+            ctx.shadowBlur = 6;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.5;
             ctx.beginPath();
             ctx.arc(0, 0, side / 2, 0, Math.PI * 2);
-            ctx.lineWidth = 3;
-            ctx.strokeStyle = particle.color;
             ctx.stroke();
+            const oa = t * 2 + particle.z;
             ctx.shadowBlur = 0;
             ctx.fillStyle = '#ffffff';
             ctx.beginPath();
-            ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+            ctx.arc(Math.cos(oa) * side / 2, Math.sin(oa) * side / 2, 2, 0, Math.PI * 2);
             ctx.fill();
-            needsStroke = false;
-        } else if (particle.shapeType === 4) {
+            // small center hub
+            ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.moveTo(0, -side);
+            ctx.arc(0, 0, 1.6, 0, Math.PI * 2);
+            ctx.fill();
+        } else {
+            // diamond with a light facet + rim
+            ctx.beginPath();
+            ctx.moveTo(0, -side * 1.1);
             ctx.lineTo(side / 2, 0);
-            ctx.lineTo(0, side);
+            ctx.lineTo(0, side * 1.1);
             ctx.lineTo(-side / 2, 0);
             ctx.closePath();
             ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = withAlpha('#ffffff', 0.35);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(0, -side * 1.1);
+            ctx.lineTo(side / 2, 0);
+            ctx.lineTo(0, 0);
+            ctx.closePath();
+            ctx.fillStyle = withAlpha('#ffffff', 0.18);
+            ctx.fill();
         }
 
-        if (needsStroke && particle.shapeType !== 3) {
+        // small white core glint for filled solids (not ring/diamond facets)
+        if (glint) {
             ctx.shadowBlur = 0;
-            ctx.stroke();
+            ctx.fillStyle = withAlpha('#ffffff', 0.7);
+            ctx.beginPath();
+            ctx.arc((type === 0 ? 0 : side * 0.3), 0, 1.4, 0, Math.PI * 2);
+            ctx.fill();
         }
         ctx.restore();
+    }
+    drawBackground(ctx, width, height, bgColor) {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, width, height);
+
+        // faint deterministic starfield so the shapes float in space
+        const count = Math.min(120, Math.floor((width * height) / 22000));
+        for (let i = 0; i < count; i++) {
+            const x = prand(i * 1.7 + 5.1) * width;
+            const y = prand(i * 3.3 + 71.2) * height;
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.1 + prand(i) * 0.35})`;
+            ctx.fillRect(x, y, 1.2, 1.2);
+        }
+
+        // vignette to keep attention near the center
+        const g = ctx.createRadialGradient(width / 2, height / 2, Math.min(width, height) * 0.35, width / 2, height / 2, Math.max(width, height) * 0.75);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, 'rgba(0,0,0,0.3)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, width, height);
     }
 }
 
@@ -1310,13 +1368,14 @@ class ShapesTheme extends Theme {
 
 class BirdsTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
-        // More organic movement: heading with a soft drift, plus body bob that
-        // stays in sync with each bird's wing flap so flight feels physical.
+        // Organic flight: heading with a soft drift and a gentle rise-and-fall
+        // that syncs with the wing flap — no banking roll (that read as a
+        // worm wiggling).
         const flap = Math.sin(Date.now() * 0.015 + particle.z);
         particle.angle += particle.rotationSpeed * 0.02 * audioBoost;
         const drift = Math.sin(Date.now() * 0.001 + particle.x * 0.01) * 0.5;
         particle.x += (Math.cos(particle.angle) * 2 + drift) * audioBoost;
-        particle.y += (Math.sin(particle.angle) * 1.2 + flap * 0.8) * audioBoost;
+        particle.y += (Math.sin(particle.angle) * 1.2 + flap * 0.35) * audioBoost;
 
         if (particle.x < -100) particle.x = width + 100;
         if (particle.x > width + 100) particle.x = -100;
@@ -1325,36 +1384,54 @@ class BirdsTheme extends Theme {
     }
     draw(ctx, particle, width, height) {
         const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
-        const flap = Math.sin(Date.now() * 0.015 + particle.z) * 12;
+        const flap = Math.sin(Date.now() * 0.015 + particle.z);
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
         ctx.rotate(particle.angle);
 
-        // gentle banking, subtle so the bird never reads as tumbling
-        ctx.rotate(Math.sin(Date.now() * 0.002 + particle.z) * 0.18);
-
-        // Broad continuous "gull" wing stroke — the two peaks flap opposite
-        // directions and meet at the body, so it reads as wings, not antennae.
-        ctx.strokeStyle = particle.color;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.lineWidth = 3.4 * s;
-        ctx.beginPath();
-        ctx.moveTo(-14 * s, 2.5 * s);
-        ctx.quadraticCurveTo(-5 * s, (-9 + flap) * s, 0, 0);
-        ctx.quadraticCurveTo(5 * s, (-9 - flap) * s, 14 * s, 2.5 * s);
-        ctx.stroke();
-
-        // Small torso centered at the wing joint (not hanging beneath them)
         ctx.fillStyle = particle.color;
+
+        // two broad filled wings, swept back, flapping in opposite phase —
+        // the tips rise and fall while the shoulders stay put
+        const lift = flap * 5 * s;
+
+        // rear (left) wing
         ctx.beginPath();
-        ctx.ellipse(0, 0, 3 * s, 1.4 * s, 0, 0, Math.PI * 2);
+        ctx.moveTo(1 * s, -1.4 * s);
+        ctx.quadraticCurveTo(-4 * s, (-9 - lift) * s, -12 * s, (-6 - lift) * s);
+        ctx.quadraticCurveTo(-6 * s, (-2 - lift) * s, 2 * s, -0.6 * s);
+        ctx.closePath();
         ctx.fill();
 
-        // Head, forward and just above the wing line
+        // front (right) wing
         ctx.beginPath();
-        ctx.arc(8 * s, -0.9 * s, 1.9 * s, 0, Math.PI * 2);
+        ctx.moveTo(4 * s, -1.6 * s);
+        ctx.quadraticCurveTo(9 * s, (-9 + lift) * s, 13 * s, (-5 + lift) * s);
+        ctx.quadraticCurveTo(9 * s, (-1 + lift) * s, 5 * s, -0.8 * s);
+        ctx.closePath();
+        ctx.fill();
+
+        // slender body with a tapered tail and pointed beak
+        ctx.beginPath();
+        ctx.moveTo(12 * s, 0);
+        ctx.quadraticCurveTo(8 * s, 1.8 * s, 1 * s, 1.6 * s);
+        ctx.quadraticCurveTo(-5 * s, 1.8 * s, -10 * s, 1 * s);
+        ctx.quadraticCurveTo(-11 * s, 0, -10 * s, -1 * s);
+        ctx.quadraticCurveTo(-4 * s, -1.6 * s, 4 * s, -1.6 * s);
+        ctx.quadraticCurveTo(9 * s, -1.6 * s, 12 * s, 0);
+        ctx.closePath();
+        ctx.fill();
+
+        // head bump + beak
+        ctx.beginPath();
+        ctx.arc(10 * s, -0.3 * s, 2 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(12 * s, -0.3 * s);
+        ctx.lineTo(15.5 * s, 0.4 * s);
+        ctx.lineTo(12 * s, 1 * s);
+        ctx.closePath();
         ctx.fill();
 
         ctx.restore();
