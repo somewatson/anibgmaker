@@ -814,11 +814,20 @@ class MatrixTheme extends Theme {
         if (!particle.char || Math.random() < 0.02) {
             particle.char = MATRIX_CHARS[Math.floor(Math.random() * MATRIX_CHARS.length)];
         }
-        ctx.font = `${8 + particle.size * 4}px monospace`;
+        const fontSize = 8 + particle.size * 4;
+        ctx.font = `${fontSize}px monospace`;
         ctx.textBaseline = 'top';
+        const step = fontSize * 0.9;
 
-        // Bright white "lead" glyphs with a colored glow
-        if (Math.random() > 0.92) {
+        // fading ghost glyphs behind the head so each cell reads as a falling
+        // column of rain instead of a single floating character
+        for (let i = 3; i >= 1; i--) {
+            ctx.fillStyle = withAlpha(particle.color, 0.05 + 0.09 * (3 - i));
+            ctx.fillText(particle.char, particle.x, particle.y - step * i);
+        }
+
+        // lead glyph: bright white w/ glow ~10% of the time, else colored
+        if (Math.random() > 0.9) {
             ctx.fillStyle = '#ffffff';
             ctx.shadowBlur = 8;
             ctx.shadowColor = particle.color;
