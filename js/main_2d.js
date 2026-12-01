@@ -10,7 +10,7 @@ class Particle {
         this.vy = (Math.random() - 0.5) * 2;
         this.size = Math.random() * 3 + 1;
         this.isAccent = Math.random() > 0.7;
-        this.shapeType = Math.floor(Math.random() * 5);
+        this.shapeType = Math.floor(Math.random() * 10);
         this.sides = Math.floor(Math.random() * 5) + 3;
         this.angle = Math.random() * Math.PI * 2;
         this.rotationSpeed = (Math.random() - 0.5) * 0.1;

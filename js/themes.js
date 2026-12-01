@@ -1243,7 +1243,18 @@ class ShapesTheme extends Theme {
         const pulse = 1 + Math.sin(t * 2 + particle.z * 5) * 0.12;
         const side = particle.size * 6 * pulse;
         const color = particle.color;
-        const type = particle.shapeType;
+        const type = particle.shapeType % 10;
+
+        const polyPath = (sides, r) => {
+            ctx.beginPath();
+            for (let i = 0; i < sides; i++) {
+                const a = (i * 2 * Math.PI) / sides - Math.PI / 2;
+                const px = r * Math.cos(a), py = r * Math.sin(a);
+                if (i === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+        };
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
@@ -1257,60 +1268,91 @@ class ShapesTheme extends Theme {
         let glint = false;
 
         if (type === 0) {
-            // filled regular polygon with a crisp white rim + core dot
-            ctx.beginPath();
-            ctx.moveTo(0, 0);
-            for (let i = 1; i <= particle.sides; i++) {
-                const a = (i * 2 * Math.PI) / particle.sides;
-                ctx.lineTo(side * Math.cos(a), side * Math.sin(a));
-            }
-            ctx.closePath();
+            // regular polygon (triangle->octagon)
+            polyPath(particle.sides, side);
             ctx.fill();
             ctx.stroke();
             glint = true;
         } else if (type === 1) {
-            // 5-point star
+            // five-point star
             ctx.beginPath();
             for (let i = 0; i < 10; i++) {
-                const r = i % 2 === 0 ? side : side / 2;
-                const a = (i * Math.PI) / 5;
-                ctx.lineTo(r * Math.cos(a), r * Math.sin(a));
+                const r = i % 2 === 0 ? side : side * 0.46;
+                const a = (i * Math.PI) / 5 - Math.PI / 2;
+                const px = r * Math.cos(a), py = r * Math.sin(a);
+                if (i === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
             }
             ctx.closePath();
             ctx.fill();
             ctx.stroke();
             glint = true;
         } else if (type === 2) {
-            // ellipse with a subtle inner shading for a 3D read
+            // 4-point spark / glint
             ctx.beginPath();
-            ctx.ellipse(0, 0, side, side / 2, 0, 0, Math.PI * 2);
+            for (let i = 0; i < 8; i++) {
+                const r = i % 2 === 0 ? side : side * 0.38;
+                const a = (i * Math.PI) / 4 - Math.PI / 4;
+                const px = r * Math.cos(a), py = r * Math.sin(a);
+                if (i === 0) ctx.moveTo(px, py);
+                else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
             ctx.fill();
-            ctx.shadowBlur = 0;
-            ctx.fillStyle = withAlpha(color, 0.55);
-            ctx.beginPath();
-            ctx.ellipse(-side * 0.22, -side * 0.14, side * 0.5, side * 0.26, 0, 0, Math.PI * 2);
-            ctx.fill();
-        } else if (type === 3) {
-            // energy ring: colored stroke + orbiting satellite dot
-            ctx.shadowBlur = 6;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 2.5;
-            ctx.beginPath();
-            ctx.arc(0, 0, side / 2, 0, Math.PI * 2);
             ctx.stroke();
-            const oa = t * 2 + particle.z;
-            ctx.shadowBlur = 0;
-            ctx.fillStyle = '#ffffff';
+            glint = true;
+        } else if (type === 3) {
+            // donut: thick solid annulus
             ctx.beginPath();
-            ctx.arc(Math.cos(oa) * side / 2, Math.sin(oa) * side / 2, 2, 0, Math.PI * 2);
-            ctx.fill();
-            // small center hub
+            ctx.arc(0, 0, side, 0, Math.PI * 2);
+            ctx.arc(0, 0, side * 0.55, 0, Math.PI * 2, true);
+            ctx.fill('evenodd');
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = withAlpha('#ffffff', 0.35);
+            ctx.stroke();
+        } else if (type === 4) {
+            // crescent moon
+            ctx.beginPath();
+            ctx.arc(0, 0, side, 0, Math.PI * 2);
+            ctx.arc(-side * 0.5, side * 0.18, side * 0.88, 0, Math.PI * 2, true);
+            ctx.fill('evenodd');
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = withAlpha('#ffffff', 0.35);
+            ctx.stroke();
+        } else if (type === 5) {
+            // cross / plus (bold rounded-feel bars)
+            const bar = side * 0.92;
+            const w = side * 0.4;
+            ctx.fillRect(-w, -bar, w * 2, bar * 2);
+            ctx.fillRect(-bar, -w, bar * 2, w * 2);
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = withAlpha('#ffffff', 0.3);
+            ctx.strokeRect(-w, -bar, w * 2, bar * 2);
+            ctx.strokeRect(-bar, -w, bar * 2, w * 2);
+            glint = true;
+        } else if (type === 6) {
+            // saturn: tilted ring band behind a sphere
+            ctx.shadowBlur = 0;
+            ctx.save();
+            ctx.rotate(-0.5);
+            ctx.strokeStyle = withAlpha(color, 0.9);
+            ctx.lineWidth = side * 0.34;
+            ctx.beginPath();
+            ctx.ellipse(0, 0, side * 1.5, side * 0.5, 0, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+            ctx.shadowBlur = 8;
             ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.arc(0, 0, 1.6, 0, Math.PI * 2);
+            ctx.arc(0, 0, side * 0.55, 0, Math.PI * 2);
             ctx.fill();
-        } else {
-            // diamond with a light facet + rim
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = withAlpha('#ffffff', 0.35);
+            ctx.beginPath();
+            ctx.arc(-side * 0.16, -side * 0.18, side * 0.16, 0, Math.PI * 2);
+            ctx.fill();
+        } else if (type === 7) {
+            // diamond with a light facet
             ctx.beginPath();
             ctx.moveTo(0, -side * 1.1);
             ctx.lineTo(side / 2, 0);
@@ -1328,14 +1370,42 @@ class ShapesTheme extends Theme {
             ctx.closePath();
             ctx.fillStyle = withAlpha('#ffffff', 0.18);
             ctx.fill();
+        } else if (type === 8) {
+            // concentric: filled polygon + smaller inner outline
+            polyPath(particle.sides, side);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = withAlpha('#ffffff', 0.7);
+            ctx.lineWidth = 1.2;
+            polyPath(particle.sides, side * 0.55);
+            ctx.stroke();
+            glint = true;
+        } else {
+            // energy ring with an orbiting satellite
+            ctx.shadowBlur = 6;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(0, 0, side / 2, 0, Math.PI * 2);
+            ctx.stroke();
+            const oa = t * 2 + particle.z;
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(Math.cos(oa) * side / 2, Math.sin(oa) * side / 2, 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(0, 0, 1.6, 0, Math.PI * 2);
+            ctx.fill();
         }
 
-        // small white core glint for filled solids (not ring/diamond facets)
+        // small white core glint for the solid shapes
         if (glint) {
             ctx.shadowBlur = 0;
             ctx.fillStyle = withAlpha('#ffffff', 0.7);
             ctx.beginPath();
-            ctx.arc((type === 0 ? 0 : side * 0.3), 0, 1.4, 0, Math.PI * 2);
+            ctx.arc(0, 0, 1.4, 0, Math.PI * 2);
             ctx.fill();
         }
         ctx.restore();
@@ -1366,6 +1436,24 @@ class ShapesTheme extends Theme {
 // Flying Birds
 // ============================================================================
 
+// Silhouette extracted from the Wikimedia "Red-billed Gull in flight
+// silhouette" SVG (tools/extract_gull.js) — normalized so the wingspan is
+// [-0.5, 0.5]. wing = -1 (lowered/left), 1 (raised/right), 0 (body/head/tail).
+const GULL_POLY = [
+    { x: -0.5, y: 0.275, wing: -1 }, { x: -0.463, y: 0.145, wing: -1 },
+    { x: -0.343, y: -0.045, wing: 0 }, { x: -0.31, y: -0.067, wing: 0 },
+    { x: -0.199, y: -0.061, wing: 0 }, { x: -0.139, y: -0.085, wing: 0 },
+    { x: -0.18, y: -0.17, wing: 0 }, { x: -0.038, y: -0.13, wing: 0 },
+    { x: 0.015, y: -0.167, wing: 0 }, { x: 0.072, y: -0.26, wing: 0 },
+    { x: 0.133, y: -0.275, wing: 0 }, { x: 0.353, y: -0.247, wing: 1 },
+    { x: 0.5, y: -0.191, wing: 1 }, { x: 0.229, y: -0.158, wing: 1 },
+    { x: 0.18, y: -0.134, wing: 0 }, { x: 0.031, y: 0.006, wing: 0 },
+    { x: 0.089, y: 0.137, wing: 0 }, { x: 0.072, y: 0.154, wing: 0 },
+    { x: -0.002, y: 0.172, wing: 0 }, { x: -0.074, y: 0.06, wing: 0 },
+    { x: -0.249, y: 0.08, wing: 0 }, { x: -0.446, y: 0.257, wing: -1 },
+    { x: -0.459, y: 0.222, wing: -1 }
+];
+
 class BirdsTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
         // Organic flight: heading with a soft drift and a gentle rise-and-fall
@@ -1384,53 +1472,22 @@ class BirdsTheme extends Theme {
     }
     draw(ctx, particle, width, height) {
         const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
-        const flap = Math.sin(Date.now() * 0.015 + particle.z);
+        const halfSpan = 17 * s;              // wingspan ≈ [-halfSpan, +halfSpan]
+        const lift = Math.sin(Date.now() * 0.014 + particle.z) * s * 1.2;
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
         ctx.rotate(particle.angle);
 
         ctx.fillStyle = particle.color;
-
-        // two broad filled wings, swept back, flapping in opposite phase —
-        // the tips rise and fall while the shoulders stay put
-        const lift = flap * 5 * s;
-
-        // rear (left) wing
         ctx.beginPath();
-        ctx.moveTo(1 * s, -1.4 * s);
-        ctx.quadraticCurveTo(-4 * s, (-9 - lift) * s, -12 * s, (-6 - lift) * s);
-        ctx.quadraticCurveTo(-6 * s, (-2 - lift) * s, 2 * s, -0.6 * s);
-        ctx.closePath();
-        ctx.fill();
-
-        // front (right) wing
-        ctx.beginPath();
-        ctx.moveTo(4 * s, -1.6 * s);
-        ctx.quadraticCurveTo(9 * s, (-9 + lift) * s, 13 * s, (-5 + lift) * s);
-        ctx.quadraticCurveTo(9 * s, (-1 + lift) * s, 5 * s, -0.8 * s);
-        ctx.closePath();
-        ctx.fill();
-
-        // slender body with a tapered tail and pointed beak
-        ctx.beginPath();
-        ctx.moveTo(12 * s, 0);
-        ctx.quadraticCurveTo(8 * s, 1.8 * s, 1 * s, 1.6 * s);
-        ctx.quadraticCurveTo(-5 * s, 1.8 * s, -10 * s, 1 * s);
-        ctx.quadraticCurveTo(-11 * s, 0, -10 * s, -1 * s);
-        ctx.quadraticCurveTo(-4 * s, -1.6 * s, 4 * s, -1.6 * s);
-        ctx.quadraticCurveTo(9 * s, -1.6 * s, 12 * s, 0);
-        ctx.closePath();
-        ctx.fill();
-
-        // head bump + beak
-        ctx.beginPath();
-        ctx.arc(10 * s, -0.3 * s, 2 * s, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(12 * s, -0.3 * s);
-        ctx.lineTo(15.5 * s, 0.4 * s);
-        ctx.lineTo(12 * s, 1 * s);
+        GULL_POLY.forEach((p, i) => {
+            const bx = p.x * halfSpan;
+            // wingtips flap opposite each other around the banking pose
+            const by = p.y * halfSpan - (p.wing * lift);
+            if (i === 0) ctx.moveTo(bx, by);
+            else ctx.lineTo(bx, by);
+        });
         ctx.closePath();
         ctx.fill();
 

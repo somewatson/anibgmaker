@@ -4,6 +4,7 @@ node_modules/
 # Runtime / generated artifacts
 serve.log
 screenshot.png
+tools/*.png
 
 # Visual audit output (regenerable)
 playwright_visuals/screenshots/
