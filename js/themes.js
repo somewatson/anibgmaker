@@ -114,20 +114,20 @@ class FireworksTheme extends Theme {
 
         if (fw.stage === 'waiting') {
             if (--fw.timer <= 0) {
-                // launch a fresh rocket; aim anywhere in the upper ~3/4 of the
-                // screen so the show fills the viewport instead of hugging low
+                // launch a fresh rocket; aim anywhere in the upper ~half of the
+                // screen so the show fills the sky
                 particle.x = Math.random() * width;
                 particle.y = height + 8;
                 particle.vx = (Math.random() - 0.5) * 1.5;
-                particle.vy = -(Math.random() * 5 + 6);
-                particle.targetY = height * 0.05 + Math.random() * height * 0.67;
+                particle.vy = -(Math.random() * 5 + 8);
+                particle.targetY = height * 0.02 + Math.random() * height * 0.45;
                 fw.shellType = (['peony', 'ring', 'willow', 'crackle', 'double'])[Math.floor(Math.random() * 5)];
                 fw.stage = 'ascending';
             }
         } else if (fw.stage === 'ascending') {
             particle.x += particle.vx * speed;
             particle.y += particle.vy * speed;
-            particle.vy += 0.09 * speed; // rocket arcs and slows as it climbs
+            particle.vy += 0.08 * speed; // rocket arcs and slows as it climbs
             if (particle.y <= particle.targetY || particle.vy >= 0) {
                 this.explode(particle, width, height);
             }
@@ -1457,7 +1457,7 @@ const GULL_POLY = [
 class BirdsTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
         const time = Date.now() * 0.001;
-        const flap = Math.sin(time * 2.1 + particle.z * 6);
+        const flap = Math.sin(time * 3.2 + particle.z * 6);
 
         // per-bird flight state: smooth steering + banking
         if (!particle.fly) {
@@ -1494,13 +1494,13 @@ class BirdsTheme extends Theme {
     draw(ctx, particle, width, height) {
         const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
         const time = Date.now() * 0.001;
-        const flap = Math.sin(time * 2.1 + particle.z * 6);
+        const flap = Math.sin(time * 3.2 + particle.z * 6);
         const f = particle.fly || { tilt: 0, turn: 0 };
         const halfSpan = 16 * s;              // wingspan ≈ [-halfSpan, +halfSpan]
 
-        // expressive flap: wingtips sweep a lot, and the amplitude swells at
-        // the top and bottom of each beat
-        const lift = flap * s * (2.6 + 2.0 * flap * flap);
+        // expressive flap: wingtips sweep widely, and the amplitude swells at
+        // the top and bottom of each beat so the flapping is unmistakable
+        const lift = flap * s * (6.5 + 6.0 * flap * flap);
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
