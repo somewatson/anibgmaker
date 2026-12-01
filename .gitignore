@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Runtime / generated artifacts
+serve.log
+screenshot.png
+
+# Visual audit output (regenerable)
+playwright_visuals/screenshots/
+playwright_visuals/theme_audit/
+playwright_visuals/videos/
+
+# Secrets — never commit
+playwright_visuals/.env
+
+# OS junk
+.DS_Store
+Thumbs.db
