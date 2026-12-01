@@ -1436,92 +1436,85 @@ class ShapesTheme extends Theme {
 // Flying Birds
 // ============================================================================
 
-// Silhouette extracted from the Wikimedia "Red-billed Gull in flight
-// silhouette" SVG (tools/extract_gull.js) — normalized so the wingspan is
-// [-0.5, 0.5]. wing = -1 (lowered/left), 1 (raised/right), 0 (body/head/tail).
-const GULL_POLY = [
-    { x: -0.5, y: 0.275, wing: -1 }, { x: -0.463, y: 0.145, wing: -1 },
-    { x: -0.343, y: -0.045, wing: 0 }, { x: -0.31, y: -0.067, wing: 0 },
-    { x: -0.199, y: -0.061, wing: 0 }, { x: -0.139, y: -0.085, wing: 0 },
-    { x: -0.18, y: -0.17, wing: 0 }, { x: -0.038, y: -0.13, wing: 0 },
-    { x: 0.015, y: -0.167, wing: 0 }, { x: 0.072, y: -0.26, wing: 0 },
-    { x: 0.133, y: -0.275, wing: 0 }, { x: 0.353, y: -0.247, wing: 1 },
-    { x: 0.5, y: -0.191, wing: 1 }, { x: 0.229, y: -0.158, wing: 1 },
-    { x: 0.18, y: -0.134, wing: 0 }, { x: 0.031, y: 0.006, wing: 0 },
-    { x: 0.089, y: 0.137, wing: 0 }, { x: 0.072, y: 0.154, wing: 0 },
-    { x: -0.002, y: 0.172, wing: 0 }, { x: -0.074, y: 0.06, wing: 0 },
-    { x: -0.249, y: 0.08, wing: 0 }, { x: -0.446, y: 0.257, wing: -1 },
-    { x: -0.459, y: 0.222, wing: -1 }
-];
-
 class BirdsTheme extends Theme {
+    // Side-profile cartoon birds streaming across the screen: a rounded body
+    // with a head/beak and ONE big wing that beats up and down above the body,
+    // so the flapping is unmistakable. Altitude glides gently and bobs in sync
+    // with the wingbeat.
     update(particle, audioBoost, width, height, speedValue) {
         const time = Date.now() * 0.001;
-        const flap = Math.sin(time * 3.2 + particle.z * 6);
+        const flap = Math.sin(time * 3.0 + particle.z * 6);
 
-        // per-bird flight state: smooth steering + banking
-        if (!particle.fly) {
-            particle.fly = {
-                phase: Math.random() * Math.PI * 2,
-                turn: 0,
-                tilt: 0
-            };
+        if (particle.baseY === undefined) particle.baseY = Math.random() * height;
+
+        // fly rightward; each bird's speed scales a little with its size
+        const speed = (2.0 + particle.size * 0.35) * Math.max(speedValue, 0.1) * audioBoost;
+        particle.x += speed;
+
+        // gentle altitude glide + a bob synced to the wingbeat
+        particle.y = particle.baseY + Math.sin(time * 0.5 + particle.z * 2.7) * 10 + flap * 1.4;
+
+        if (particle.x > width + 40) {
+            particle.x = -40;
+            particle.baseY = Math.random() * height * 0.9 + height * 0.05;
         }
-        const f = particle.fly;
-
-        // slowly wandering steering target unique to each bird
-        const steer = Math.sin(time * 0.22 + f.phase) + 0.7 * Math.sin(time * 0.11 + f.phase * 1.9);
-        const targetTurn = steer * 0.02;
-        f.turn += (targetTurn - f.turn) * 0.02 * audioBoost;
-
-        // the bank (roll) matches how hard it is turning
-        const targetTilt = Math.max(-0.45, Math.min(0.45, f.turn * 30));
-        f.tilt += (targetTilt - f.tilt) * 0.05 * audioBoost;
-
-        // heading follows the steering turn (a bird turns by flapping its
-        // wings asymmetrically), with a subtle pulse synced to the wingbeat
-        particle.angle += (f.turn + flap * 0.006) * audioBoost;
-
-        const drift = Math.sin(time * 0.5 + particle.x * 0.01) * 0.4;
-        particle.x += (Math.cos(particle.angle) * 2 + drift) * audioBoost;
-        particle.y += (Math.sin(particle.angle) * 2 + flap * 0.5) * audioBoost;
-
-        if (particle.x < -100) particle.x = width + 100;
-        if (particle.x > width + 100) particle.x = -100;
-        if (particle.y < -100) particle.y = height + 100;
-        if (particle.y > height + 100) particle.y = -100;
     }
     draw(ctx, particle, width, height) {
         const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
         const time = Date.now() * 0.001;
-        const flap = Math.sin(time * 3.2 + particle.z * 6);
-        const f = particle.fly || { tilt: 0, turn: 0 };
-        const halfSpan = 16 * s;              // wingspan ≈ [-halfSpan, +halfSpan]
-
-        // expressive flap: wingtips sweep widely, and the amplitude swells at
-        // the top and bottom of each beat so the flapping is unmistakable
-        const lift = flap * s * (6.5 + 6.0 * flap * flap);
+        const flap = Math.sin(time * 3.0 + particle.z * 6);
+        const color = particle.color;
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
-        // roll into the turn — banking matches the steering
-        ctx.rotate(particle.angle + f.tilt);
+        ctx.rotate(flap * 0.05); // slight nose-rock with the beat
 
-        // wings beat asymmetrically while banking: inside wing dips, outside
-        // wing rises, so the flapping visibly steers the bird
-        const turnDip = f.tilt * s * 3;
-
-        ctx.fillStyle = particle.color;
+        // --- tail feathers ---
+        ctx.fillStyle = color;
         ctx.beginPath();
-        GULL_POLY.forEach((p, i) => {
-            const bx = p.x * halfSpan;
-            let by = p.y * halfSpan - (p.wing * lift);
-            if (p.wing !== 0) by += p.wing * turnDip;
-            if (i === 0) ctx.moveTo(bx, by);
-            else ctx.lineTo(bx, by);
-        });
+        ctx.moveTo(-7.5 * s, -0.6 * s);
+        ctx.quadraticCurveTo(-11 * s, 0.6 * s, -13.5 * s, 2.8 * s);
+        ctx.quadraticCurveTo(-10 * s, 1.4 * s, -8.5 * s, 1.6 * s);
         ctx.closePath();
         ctx.fill();
+
+        // --- body ---
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 9 * s, 3.6 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // --- head ---
+        ctx.beginPath();
+        ctx.arc(8.4 * s, -1.6 * s, 3 * s, 0, Math.PI * 2);
+        ctx.fill();
+
+        // --- beak ---
+        ctx.beginPath();
+        ctx.moveTo(11 * s, -2.1 * s);
+        ctx.lineTo(16 * s, -1.2 * s);
+        ctx.lineTo(11.2 * s, -0.4 * s);
+        ctx.closePath();
+        ctx.fill();
+
+        // --- eye ---
+        ctx.fillStyle = withAlpha('#000000', 0.55);
+        ctx.beginPath();
+        ctx.arc(9.6 * s, -1.9 * s, 0.8 * s, 0, Math.PI * 2);
+        ctx.fill();
+
+        // --- the big wing, beating around its shoulder ---
+        // The pivot rides up/down with the beat while the wing sweeps between
+        // swept-back-up and forward-level, so the flap reads clearly.
+        ctx.fillStyle = color;
+        ctx.save();
+        ctx.translate(-0.5 * s, -2.8 * s - flap * 1.6 * s);
+        ctx.rotate(-0.15 + flap * 1.1);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(3 * s, -5 * s, 0, -11 * s);   // leading edge to tip
+        ctx.quadraticCurveTo(-3.6 * s, -5 * s, 0, 0);       // trailing edge back
+        ctx.fill();
+        ctx.restore();
 
         ctx.restore();
     }
