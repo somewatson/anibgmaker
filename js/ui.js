@@ -2,9 +2,10 @@ class AppState {
     constructor() {
         this.count = 100;
         this.speed = 1;
-        this.color = '#ffffff';
-        this.accentColor = '#ff0000';
-        this.bgColor = '#000000';
+        this.color = '#00ffcc';
+        this.accentColor = '#ff4fd8';
+        this.accentColor2 = '#ffb300';
+        this.bgColor = '#0a0a0a';
         this.theme = 'particles';
         this.hideMenu = false;
     }
@@ -29,6 +30,10 @@ class AppState {
             this.accentColor = params.get('accentColor');
             hasParams = true;
         }
+        if (params.has('accentColor2')) {
+            this.accentColor2 = params.get('accentColor2');
+            hasParams = true;
+        }
         if (params.has('bgColor')) {
             this.bgColor = params.get('bgColor');
             hasParams = true;
@@ -51,6 +56,7 @@ class AppState {
         const speedSlider = document.getElementById('speedSlider');
         const colorPicker = document.getElementById('colorPicker');
         const accentColorPicker = document.getElementById('accentColorPicker');
+        const accentColor2Picker = document.getElementById('accentColor2Picker');
         const bgColorPicker = document.getElementById('bgColorPicker');
         const themeSelect = document.getElementById('themeSelect');
 
@@ -58,6 +64,7 @@ class AppState {
         if (speedSlider) this.speed = parseFloat(speedSlider.value);
         if (colorPicker) this.color = colorPicker.value;
         if (accentColorPicker) this.accentColor = accentColorPicker.value;
+        if (accentColor2Picker) this.accentColor2 = accentColor2Picker.value;
         if (bgColorPicker) this.bgColor = bgColorPicker.value;
         if (themeSelect) this.theme = themeSelect.value;
     }
@@ -98,6 +105,10 @@ class UIHandler {
 
         bind('accentColorPicker', 'input', () => {
             updateAndSync('accentColor');
+        });
+
+        bind('accentColor2Picker', 'input', () => {
+            updateAndSync('accentColor2');
         });
 
         bind('bgColorPicker', 'input', () => {
@@ -149,10 +160,6 @@ class UIHandler {
             this.randomizeColors();
             this.syncStateToURL();
         });
-        bind('randomizeAllBtn', 'click', () => {
-            this.randomizeAll();
-            this.syncStateToURL();
-        });
 
         bind('copyUrlBtn', 'click', () => {
             this.copyConfigURL();
@@ -165,6 +172,7 @@ class UIHandler {
         params.set('speed', this.state.speed);
         params.set('color', this.state.color);
         params.set('accentColor', this.state.accentColor);
+        params.set('accentColor2', this.state.accentColor2);
         params.set('bgColor', this.state.bgColor);
         params.set('theme', this.state.theme);
         params.set('hideMenu', this.state.hideMenu);
@@ -192,23 +200,20 @@ class UIHandler {
     }
 
 
+    // A random theme plus a harmonious color palette = a pleasant full "style"
     randomize() {
-        const colorPicker = document.getElementById('colorPicker');
-        const bgColorPicker = document.getElementById('bgColorPicker');
         const themeSelect = document.getElementById('themeSelect');
-        
-        colorPicker.value = '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
-        bgColorPicker.value = '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
         themeSelect.value = themeSelect.options[Math.floor(Math.random() * themeSelect.options.length)].value;
-        
+        this._applyHarmoniousPalette();
+
         this.state.updateFromDOM();
         this.onStateChange('all');
     }
 
-    randomizeColors() {
-        const baseHue = Math.floor(Math.random() * 360);
-        const accentHue = (baseHue + 180) % 360;
-        
+    // Sets the four color pickers to a harmonious palette: main color,
+    // an analogous accent, a complementary second accent, and a dark
+    // background tinted toward the main hue. No state events fired.
+    _applyHarmoniousPalette() {
         const hslToHex = (h, s, l) => {
             l /= 100;
             const a = s * Math.min(l, 1 - l) / 100;
@@ -220,36 +225,19 @@ class UIHandler {
             return `#${f(0)}${f(8)}${f(4)}`;
         };
 
-        document.getElementById('colorPicker').value = hslToHex(baseHue, 70, 60);
-        document.getElementById('accentColorPicker').value = hslToHex(accentHue, 80, 60);
-        document.getElementById('bgColorPicker').value = hslToHex(baseHue, 20, 10);
-        
-        this.state.updateFromDOM();
-        this.onStateChange('colors');
+        const base = Math.floor(Math.random() * 360);
+        const hue1 = (base + 50 + Math.floor(Math.random() * 60)) % 360;   // analogous sibling
+        const hue2 = (hue1 + 150 + Math.floor(Math.random() * 50)) % 360;  // strong contrast
+
+        document.getElementById('colorPicker').value = hslToHex(base, 62, 58);
+        document.getElementById('accentColorPicker').value = hslToHex(hue1, 74, 62);
+        document.getElementById('accentColor2Picker').value = hslToHex(hue2, 78, 58);
+        document.getElementById('bgColorPicker').value = hslToHex(base, 30, 10);
     }
 
-    randomizeAll() {
-        const colorPicker = document.getElementById('colorPicker');
-        const bgColorPicker = document.getElementById('bgColorPicker');
-        const themeSelect = document.getElementById('themeSelect');
-        const countSlider = document.getElementById('countSlider');
-        const speedSlider = document.getElementById('speedSlider');
-
-        colorPicker.value = '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
-        bgColorPicker.value = '#' + Math.floor(Math.random()*16777215).toString(16).padStart(6, '0');
-        themeSelect.value = themeSelect.options[Math.floor(Math.random() * themeSelect.options.length)].value;
-        
-        const min = parseInt(countSlider.min);
-        const max = parseInt(countSlider.max);
-        countSlider.value = Math.floor(Math.random() * (max - min + 1)) + min;
-        document.getElementById('countValue').textContent = countSlider.value;
-
-        const sMin = 0.5;
-        const sMax = 5;
-        speedSlider.value = Math.round((sMin + Math.random() * (sMax - sMin)) * 10) / 10;
-        document.getElementById('speedValue').textContent = speedSlider.value;
-
+    randomizeColors() {
+        this._applyHarmoniousPalette();
         this.state.updateFromDOM();
-        this.onStateChange('all');
+        this.onStateChange('colors');
     }
 }

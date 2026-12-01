@@ -9,7 +9,9 @@ class Particle {
         this.vx = (Math.random() - 0.5) * 2;
         this.vy = (Math.random() - 0.5) * 2;
         this.size = Math.random() * 3 + 1;
-        this.isAccent = Math.random() > 0.7;
+        const roll = Math.random();
+        this.isAccent = roll > 0.55;                    // ~45% use an accent
+        this.accentSlot = roll > 0.55 ? Math.round(Math.random()) : 0; // 0/1
         this.shapeType = Math.floor(Math.random() * 10);
         this.sides = Math.floor(Math.random() * 5) + 3;
         this.angle = Math.random() * Math.PI * 2;
@@ -24,7 +26,9 @@ class Particle {
     }
 
     update(theme, audioBoost, state) {
-        this.color = this.isAccent ? state.accentColor : state.color;
+        this.color = !this.isAccent
+            ? state.color
+            : (this.accentSlot === 0 ? state.accentColor : state.accentColor2);
         theme.update(this, audioBoost, canvas.width, canvas.height, state.speed);
     }
 
@@ -49,6 +53,7 @@ const syncDOMToState = () => {
     if (document.getElementById('speedValue')) document.getElementById('speedValue').textContent = appState.speed;
     if (document.getElementById('colorPicker')) document.getElementById('colorPicker').value = appState.color;
     if (document.getElementById('accentColorPicker')) document.getElementById('accentColorPicker').value = appState.accentColor;
+    if (document.getElementById('accentColor2Picker')) document.getElementById('accentColor2Picker').value = appState.accentColor2;
     if (document.getElementById('bgColorPicker')) document.getElementById('bgColorPicker').value = appState.bgColor;
     if (document.getElementById('themeSelect')) {
         document.getElementById('themeSelect').value = appState.theme || 'particles';
@@ -83,7 +88,7 @@ const ui = new UIHandler(appState, (type) => {
         init();
         markReady();
     }
-    if (type === 'color' || type === 'accentColor' || type === 'colors') {
+    if (type === 'color' || type === 'accentColor' || type === 'accentColor2' || type === 'colors') {
         // Particle colors are updated in their update loop based on appState
         markReady();
     }

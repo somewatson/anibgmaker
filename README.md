@@ -5,7 +5,7 @@ A lightweight tool for creating customizable animated backgrounds for videos, st
 
 ## 🚀 Features
 - **Diverse Themes**: From geometric shapes and particles to complex environments like Tron (City, Circuit, Disc Arena) and a dynamic Tropical Beach with layered lapping waves.
-- **Customizable**: Real-time control over element count, speed, and colors (primary, accent, and background).
+- **Customizable**: Real-time control over element count, speed, and colors (a primary color, two accents, and a background) — with a harmonious palette randomizer.
 - **POV Movement**: Perspective-based visuals (Warp Speed, Tunnel Vision) for an immersive travel feel.
 - **Neural-Net Connections**: Nearby particles are linked by fading lines in several themes for a "constellation" look.
 - **Configuration Sharing**: Every setting is encoded into the URL query string — copy the link and anyone can open the exact same background.
