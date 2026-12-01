@@ -200,11 +200,10 @@ class UIHandler {
     }
 
 
-    // A random theme plus a harmonious color palette = a pleasant full "style"
+    // Randomly swap the theme — colors stay untouched
     randomize() {
         const themeSelect = document.getElementById('themeSelect');
         themeSelect.value = themeSelect.options[Math.floor(Math.random() * themeSelect.options.length)].value;
-        this._applyHarmoniousPalette();
 
         this.state.updateFromDOM();
         this.onStateChange('all');
