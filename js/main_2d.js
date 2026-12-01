@@ -25,12 +25,12 @@ class Particle {
 
     update(theme, audioBoost, state) {
         this.color = this.isAccent ? state.accentColor : state.color;
-        theme.update(this, audioBoost, window.innerWidth, window.innerHeight, state.speed);
+        theme.update(this, audioBoost, canvas.width, canvas.height, state.speed);
     }
 
     draw(ctx, theme, state) {
         ctx.fillStyle = this.color;
-        theme.draw(ctx, this, window.innerWidth, window.innerHeight);
+        theme.draw(ctx, this, canvas.width, canvas.height);
     }
 }
 
@@ -50,27 +50,42 @@ const syncDOMToState = () => {
     if (document.getElementById('colorPicker')) document.getElementById('colorPicker').value = appState.color;
     if (document.getElementById('accentColorPicker')) document.getElementById('accentColorPicker').value = appState.accentColor;
     if (document.getElementById('bgColorPicker')) document.getElementById('bgColorPicker').value = appState.bgColor;
-    if (document.getElementById('themeSelect')) document.getElementById('themeSelect').value = appState.theme;
+    if (document.getElementById('themeSelect')) {
+        document.getElementById('themeSelect').value = appState.theme || 'particles';
+    }
 };
 
 syncDOMToState();
 
 // Hide menu by default if we loaded from URL
 if (hasUrlParams) {
-    document.getElementById('controls').style.display = 'none';
-    document.getElementById('audioControls').style.display = 'none';
-    
-    if (appState.hideMenu) {
-        document.getElementById('showMenuBtn').style.display = 'none';
-    } else {
-        document.getElementById('showMenuBtn').style.display = 'block';
+    const controls = document.getElementById('controls');
+    if (controls) controls.style.display = 'none';
+
+    const showMenuBtn = document.getElementById('showMenuBtn');
+    if (showMenuBtn) {
+        if (appState.hideMenu) {
+            showMenuBtn.style.display = 'none';
+        } else {
+            showMenuBtn.style.display = 'block';
+        }
     }
 }
 
+// Readiness handshake for automation (see AGENTS.md: Visual Automation)
+const markReady = () => {
+    document.body.dataset.loaded = 'true';
+    document.body.dataset.theme = appState.theme;
+};
+
 const ui = new UIHandler(appState, (type) => {
-    if (type === 'count' || type === 'theme' || type === 'all') init();
+    if (type === 'count' || type === 'theme' || type === 'all') {
+        init();
+        markReady();
+    }
     if (type === 'color' || type === 'accentColor' || type === 'colors') {
         // Particle colors are updated in their update loop based on appState
+        markReady();
     }
 });
 
@@ -78,8 +93,14 @@ let particles = [];
 let animationId;
 
 function resize() {
+    // Ensure canvas internal resolution matches the window size
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
+
+    // Redistribute particles across the newly sized canvas
+    if (particles.length > 0) {
+        particles.forEach(p => p.reset());
+    }
 }
 
 window.addEventListener('resize', resize);
@@ -93,9 +114,43 @@ function init() {
     }
 }
 
+// Themes that draw "connection lines" between nearby particles.
+// Kept in sync with THEMES keys in themes.js (see AGENTS.md). Only the
+// "neural network" default theme uses them — other themes (bubbles, matrix,
+// shapes, Tron) draw their own structure and should not be wired up.
+const CONNECTION_THEMES = new Set([
+    'particles', 'default'
+]);
+
+function drawConnections() {
+    const maxDistance = 150;
+    const maxDistanceSq = maxDistance * maxDistance;
+    ctx.lineWidth = 1;
+    for (let i = 0; i < particles.length; i++) {
+        const p1 = particles[i];
+        for (let j = i + 1; j < particles.length; j++) {
+            const p2 = particles[j];
+            const dx = p1.x - p2.x;
+            const dy = p1.y - p2.y;
+            const distSq = dx * dx + dy * dy;
+
+            if (distSq < maxDistanceSq) {
+                const distance = Math.sqrt(distSq);
+                const opacity = 1 - (distance / maxDistance);
+                ctx.strokeStyle = withAlpha(p1.color, opacity * 0.55);
+
+                ctx.beginPath();
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+                ctx.stroke();
+            }
+        }
+    }
+}
+
 function animate() {
     const audioBoost = 1;
-    
+
     const now = performance.now();
     if (!window.lastTime) window.lastTime = now;
     const delta = now - window.lastTime;
@@ -107,8 +162,16 @@ function animate() {
         }
     }
 
-    const theme = THEMES[appState.theme] || THEMES['default'];
+    let theme = THEMES[appState.theme];
+    if (!theme) {
+        console.warn(`[Render] Unknown theme "${appState.theme}" | falling back to "particles"`);
+        theme = THEMES['particles'];
+    }
     theme.drawBackground(ctx, canvas.width, canvas.height, appState.bgColor);
+
+    if (CONNECTION_THEMES.has(appState.theme)) {
+        drawConnections();
+    }
 
     particles.forEach(p => {
         p.update(theme, audioBoost, appState);
@@ -118,8 +181,6 @@ function animate() {
     animationId = requestAnimationFrame(animate);
 }
 
-// Audio UI bindings (kept in main as they are tightly coupled to audioManager)
-// REMOVED AUDIO FEATURES
-
 init();
 animate();
+markReady();

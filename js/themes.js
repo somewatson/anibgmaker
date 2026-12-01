@@ -1,3 +1,40 @@
+// ============================================================================
+// Color helpers
+// ============================================================================
+
+function hexToRgb(hex) {
+    let h = String(hex || '').replace('#', '');
+    if (h.length === 3) h = h.split('').map(c => c + c).join('');
+    const n = parseInt(h, 16);
+    if (isNaN(n)) return [255, 255, 255];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+// Convert a hex color to rgba() with a given alpha (clamped 0..1).
+function withAlpha(hex, alpha) {
+    const [r, g, b] = hexToRgb(hex);
+    const a = Math.max(0, Math.min(1, alpha));
+    return `rgba(${r},${g},${b},${a})`;
+}
+
+const fract = (v) => v - Math.floor(v);
+
+// Deterministic pseudo-random in [0,1) from a numeric seed.
+const prand = (seed) => fract(Math.sin(seed * 127.1 + 311.7) * 43758.5453);
+
+// High-quality deterministic random from an x/y seed pair.
+const prand2 = (x, y) => fract(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453);
+
+// Perspective themes (Tron City/Circuit, Warp, Tunnel) project 3D particles
+// with scale = 1000/z. As z -> 0 the scale explodes, producing enormous
+// stroke coordinates that can saturate the canvas. Clamp the projection and
+// cull off-screen objects so rendering cost stays bounded.
+const MAX_PROJECTION_SCALE = 6;
+
+// ============================================================================
+// Base theme (strategy pattern)
+// ============================================================================
+
 class Theme {
     update(particle, audioBoost, width, height, speedValue) {
         throw new Error("update() must be implemented");
@@ -11,6 +48,10 @@ class Theme {
     }
 }
 
+// ============================================================================
+// Particles (default)
+// ============================================================================
+
 class DefaultTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
         particle.x += particle.vx * audioBoost;
@@ -19,78 +60,222 @@ class DefaultTheme extends Theme {
         if (particle.y < 0 || particle.y > height) particle.vy *= -1;
     }
     draw(ctx, particle, width, height) {
+        const r = Math.max(particle.size, 0.75);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = withAlpha(particle.color, 0.35);
         ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
+        ctx.arc(particle.x, particle.y, r * 3, 0, Math.PI * 2);
         ctx.fill();
-    }
-}
-
-class FireworksTheme extends Theme {
-    update(particle, audioBoost, width, height, speedValue) {
-        const boost = 1 + (audioBoost - 1) * 5;
-        if (particle.state === 'ascending') {
-            if (particle.y > height - 20 || particle.vy >= 0) {
-                particle.y = height + 10;
-                particle.x = Math.random() * width;
-                particle.vy = -Math.random() * 3 - 2;
-                particle.vx = (Math.random() - 0.5) * 1;
-                particle.targetY = Math.random() * (height * 0.5);
-            }
-            particle.x += particle.vx;
-            particle.y += particle.vy * speedValue * boost;
-            if (particle.y <= particle.targetY) {
-                particle.state = 'exploding';
-                const fragCount = 20 + Math.floor(Math.random() * 30);
-                particle.fragments = [];
-                for (let i = 0; i < fragCount; i++) {
-                    const angle = Math.random() * Math.PI * 2;
-                    const speed = Math.random() * 4 + 1;
-                    particle.fragments.push({
-                        x: particle.x,
-                        y: particle.y,
-                        vx: Math.cos(angle) * speed,
-                        vy: Math.sin(angle) * speed,
-                        life: 1.0,
-                        color: particle.color
-                    });
-                }
-            }
-        } else {
-            particle.fragments.forEach(f => {
-                f.x += f.vx;
-                f.y += f.vy;
-                f.vy += 0.05;
-                f.life -= 0.02;
-            });
-            if (particle.fragments.length === 0 || particle.fragments.every(f => f.life <= 0)) {
-                particle.reset();
-                particle.state = 'ascending';
-                particle.y = height + 10;
-                particle.vy = -Math.random() * 3 - 2;
-            }
-        }
-    }
-    draw(ctx, particle, width, height) {
-        if (particle.state === 'ascending') {
-            ctx.beginPath();
-            ctx.arc(particle.x, particle.y, particle.size, 0, Math.PI * 2);
-            ctx.fill();
-        } else {
-            particle.fragments.forEach(f => {
-                ctx.beginPath();
-                ctx.fillStyle = f.color;
-                ctx.globalAlpha = f.life;
-                ctx.arc(f.x, f.y, particle.size * 0.8, 0, Math.PI * 2);
-                ctx.fill();
-            });
-            ctx.globalAlpha = 1;
-        }
+        ctx.fillStyle = particle.color;
+        ctx.beginPath();
+        ctx.arc(particle.x, particle.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
     }
     drawBackground(ctx, width, height, bgColor) {
-        ctx.fillStyle = 'rgba(0,0,0,0.2)';
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, width, height);
+        // Subtle vignette for depth so additive glows pop
+        const grad = ctx.createRadialGradient(
+            width / 2, height / 2, Math.min(width, height) * 0.35,
+            width / 2, height / 2, Math.max(width, height) * 0.75
+        );
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, 'rgba(0,0,0,0.35)');
+        ctx.fillStyle = grad;
         ctx.fillRect(0, 0, width, height);
     }
 }
+
+// ============================================================================
+// Fireworks
+// ============================================================================
+
+class FireworksTheme extends Theme {
+    // Continuous, staggered fireworks show. Every particle cycles through
+    //  waiting (invisible countdown) -> ascending -> exploding -> waiting,
+    // so a handful of shells are always in the air at any moment instead of
+    // one big simultaneous spray. Fragments float and twinkle out in the sky —
+    // they do not rain to the bottom of the screen.
+    update(particle, audioBoost, width, height, speedValue) {
+        const boost = 1 + (audioBoost - 1) * 5;
+        const speed = Math.max(speedValue, 0.1) * boost;
+
+        if (!particle.fw) {
+            particle.fw = {
+                stage: 'waiting',
+                timer: Math.random() * 180 + 30,
+                shellType: 'peony',
+                fragments: []
+            };
+        }
+        const fw = particle.fw;
+
+        if (fw.stage === 'waiting') {
+            if (--fw.timer <= 0) {
+                // launch a fresh rocket; aim anywhere in the upper ~3/4 of the
+                // screen so the show fills the viewport instead of hugging low
+                particle.x = Math.random() * width;
+                particle.y = height + 8;
+                particle.vx = (Math.random() - 0.5) * 1.5;
+                particle.vy = -(Math.random() * 5 + 6);
+                particle.targetY = height * 0.05 + Math.random() * height * 0.67;
+                fw.shellType = (['peony', 'ring', 'willow', 'crackle', 'double'])[Math.floor(Math.random() * 5)];
+                fw.stage = 'ascending';
+            }
+        } else if (fw.stage === 'ascending') {
+            particle.x += particle.vx * speed;
+            particle.y += particle.vy * speed;
+            particle.vy += 0.09 * speed; // rocket arcs and slows as it climbs
+            if (particle.y <= particle.targetY || particle.vy >= 0) {
+                this.explode(particle, width, height);
+            }
+        } else { // exploding
+            const frags = fw.fragments;
+            for (let i = frags.length - 1; i >= 0; i--) {
+                const f = frags[i];
+                f.x += f.vx;
+                f.y += f.vy;
+                f.vy += f.gravity;
+                f.vx *= f.drag;
+                f.vy *= f.drag;
+                f.phase += 0.2;
+                f.x += Math.sin(f.phase) * f.sway;
+                f.life -= f.fade;
+                if (f.life <= 0) frags.splice(i, 1);
+            }
+            if (frags.length === 0) {
+                // recycle into the next invisible countdown
+                particle.reset();
+                particle.fw = { stage: 'waiting', timer: Math.random() * 200 + 30, shellType: 'peony', fragments: [] };
+            }
+        }
+    }
+
+    explode(particle, width, height) {
+        const fw = particle.fw;
+        fw.stage = 'exploding';
+        const cx = particle.x, cy = particle.y;
+        const base = particle.color;
+        const type = fw.shellType;
+        const count = type === 'willow' ? 55 : type === 'crackle' ? 26 : 32 + Math.floor(Math.random() * 26);
+        // scale burst radius with the viewport so shows fill large screens too
+        const spread = Math.max(0.75, Math.min(1.5, Math.min(width || 900, height || 600) / 800));
+        fw.fragments = [];
+
+        const make = (ox, oy) => {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = (2 + Math.random() * 4) * spread;
+                const f = {
+                    x: cx + ox, y: cy + oy,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 1,
+                    phase: Math.random() * Math.PI * 2,
+                    sway: 0,
+                    color: Math.random() < 0.28 ? '#ffffff' : base,
+                };
+
+                if (type === 'ring') {
+                    const rSpeed = (3.2 + Math.random() * 0.8) * spread;
+                    f.vx = Math.cos(angle) * rSpeed;
+                    f.vy = Math.sin(angle) * rSpeed;
+                    f.drag = 0.985; f.gravity = 0.006; f.fade = 0.012; f.size = 1.6;
+                } else if (type === 'willow') {
+                    // long golden trailing sparks that drift and twinkle out
+                    f.drag = 0.99; f.gravity = 0.012; f.fade = 0.005; f.size = 1.1; f.sway = 0.05;
+                    f.color = Math.random() < 0.5 ? '#ffd27f' : '#ffe9b8';
+                } else if (type === 'crackle') {
+                    // dense starburst that pops out fast
+                    f.drag = 0.92; f.gravity = 0.03; f.fade = 0.028; f.size = 0.9;
+                    f.color = Math.random() < 0.5 ? '#ffffff' : base;
+                } else { // peony: even sphere with gentle fall
+                    f.drag = 0.98; f.gravity = 0.014; f.fade = 0.014; f.size = 1.3;
+                }
+                fw.fragments.push(f);
+            }
+        };
+
+        make(0, 0);
+        if (type === 'double') {
+            make(-14, -18);
+            make(14, 10);
+        }
+    }
+    draw(ctx, particle, width, height) {
+        const fw = particle.fw;
+        if (!fw) return;
+
+        if (fw.stage === 'ascending') {
+            // glowing rocket with a fading trail
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.strokeStyle = withAlpha(particle.color, 0.5);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(particle.x - particle.vx * 6, particle.y - particle.vy * 6);
+            ctx.lineTo(particle.x, particle.y);
+            ctx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(particle.x, particle.y, 2.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        } else if (fw.stage === 'exploding') {
+            // Additive blending for a real "blooming" explosion
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const flicker = Date.now() * 0.05;
+            for (const f of fw.fragments) {
+                const a = Math.max(0, Math.min(1, f.life));
+                const tw = 0.7 + 0.3 * Math.sin(flicker + f.phase * 2);
+                const r = Math.max(0.4, f.size * f.life);
+
+                ctx.globalAlpha = a * tw * 0.55;
+                ctx.lineWidth = r * 0.6;
+                ctx.strokeStyle = f.color;
+                ctx.beginPath();
+                ctx.moveTo(f.x - f.vx * 3, f.y - f.vy * 3);
+                ctx.lineTo(f.x, f.y);
+                ctx.stroke();
+
+                ctx.globalAlpha = a * tw;
+                ctx.fillStyle = f.color;
+                ctx.beginPath();
+                ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            ctx.globalAlpha = 1;
+        }
+        // 'waiting' stage renders nothing (invisible countdown)
+    }
+    drawBackground(ctx, width, height, bgColor) {
+        const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+        skyGrad.addColorStop(0, '#020208');
+        skyGrad.addColorStop(0.6, '#050515');
+        skyGrad.addColorStop(1, '#0a0a1e');
+        ctx.fillStyle = skyGrad;
+        ctx.fillRect(0, 0, width, height);
+
+        // Deterministic twinkling starfield
+        const count = Math.min(300, Math.floor((width * height) / 30000));
+        const t = Date.now() * 0.001;
+        for (let i = 0; i < count; i++) {
+            const x = prand(i * 1.7 + 12.3) * width;
+            const y = prand(i * 3.1 + 99.1) * height;
+            const tw = 0.35 + 0.65 * Math.abs(Math.sin(t * 1.5 + i * 1.7));
+            ctx.fillStyle = `rgba(255, 255, 255, ${tw * 0.8})`;
+            ctx.fillRect(x, y, 1.5, 1.5);
+        }
+    }
+}
+
+// ============================================================================
+// Tron City
+// ============================================================================
 
 class TronCityTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
@@ -102,23 +287,177 @@ class TronCityTheme extends Theme {
         }
     }
     draw(ctx, particle, width, height) {
-        const scale = 1000 / particle.z;
+        const scale = Math.min(1000 / Math.max(particle.z, 1), MAX_PROJECTION_SCALE);
         const x = particle.x * scale + width / 2;
         const y = particle.y * scale + height / 2;
-        const w = particle.size * 10 * scale;
-        const h = particle.size * 50 * scale;
-        ctx.fillStyle = particle.color;
-        ctx.fillRect(x - w/2, y - h, w, h);
+        const w = particle.size * 15 * scale;
+        const h = particle.size * 100 * scale;
+
+        // Cull off-screen buildings (incl. huge-scale geometry near the camera)
+        if (x < -w || x > width + w || y < -w || y > height + h) return;
+
+        const depthFactor = 1 - (particle.z / 1000);
+        const color = particle.color;
+        // stable per-building traits (3D position never changes, so traits are fixed)
+        const traits = prand2(particle.x * 913.7, particle.y * 517.3);
+        const hasSpire = traits > 0.62;
+        const hasTurret = traits > 0.3 && traits <= 0.62;
+        const glow = Math.min(20 * scale * depthFactor, 40);
+
+        // neon reflection bleeding onto the grid beneath the building
+        if (depthFactor > 0.15) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            const refl = ctx.createLinearGradient(0, y, 0, y + h * 0.18);
+            refl.addColorStop(0, withAlpha(color, 0.28 * depthFactor));
+            refl.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.fillStyle = refl;
+            ctx.fillRect(x - w, y, w * 2, h * 0.18);
+            ctx.restore();
+        }
+
+        // body: dark glass slab with a faint vertical sheen
+        const bodyGrad = ctx.createLinearGradient(0, y - h, 0, y);
+        bodyGrad.addColorStop(0, '#060608');
+        bodyGrad.addColorStop(1, '#0b0b10');
+        ctx.fillStyle = bodyGrad;
+        ctx.fillRect(x - w / 2, y - h, w, h);
+
+        // neon outline + glowing top cap
+        ctx.shadowBlur = glow;
+        ctx.shadowColor = color;
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.3 + (depthFactor * 0.7);
+        ctx.lineWidth = 2 * scale;
+        ctx.strokeRect(x - w / 2, y - h, w, h);
+
+        ctx.globalAlpha = 1.0;
+        ctx.shadowBlur = Math.min(15 * scale * depthFactor, 30);
+        ctx.shadowColor = 'white';
         ctx.fillStyle = 'white';
-        ctx.fillRect(x - w/2, y - h, w, 2 * scale);
+        ctx.fillRect(x - w / 2, y - h, w, 3 * scale);
+
+        // horizontal structural ribs
+        ctx.shadowColor = color;
+        ctx.strokeStyle = withAlpha(color, 0.22 * depthFactor);
+        ctx.lineWidth = Math.max(0.5, scale * 0.5);
+        for (let r = 1; r < 5; r++) {
+            const ry = y - h * (r / 5);
+            ctx.beginPath();
+            ctx.moveTo(x - w / 2, ry);
+            ctx.lineTo(x + w / 2, ry);
+            ctx.stroke();
+        }
+
+        // flickering edge power lines
+        ctx.fillStyle = color;
+        ctx.globalAlpha = prand(particle.z * 1.3) > 0.94 ? 0.25 : 1.0;
+        ctx.fillRect(x - w / 2, y - h, 1 * scale, h);
+        ctx.fillRect(x + w / 2 - 1 * scale, y - h, 1 * scale, h);
+
+        // lit windows
+        if (depthFactor > 0.12) {
+            const cols = Math.max(2, Math.min(8, Math.floor(w / 12)));
+            const rows = Math.max(3, Math.min(14, Math.floor(h / 22)));
+            const ws = w / (cols + 1);
+            const hs = h / (rows + 1);
+            for (let r = 1; r <= rows; r++) {
+                for (let c = 1; c <= cols; c++) {
+                    if (prand2(particle.x * 100 + c * 7.13, particle.y * 100 + r * 3.7) < 0.42) continue;
+                    const isAccentWindow = prand2(c * 91.7, r * 37.3 + particle.z) > 0.85;
+                    ctx.fillStyle = isAccentWindow ? '#ffffff' : withAlpha(color, 0.9);
+                    ctx.globalAlpha = 0.35 + depthFactor * 0.5;
+                    ctx.fillRect(x - w / 2 + c * ws - 1.5 * scale, y - h + r * hs - 3 * scale, 3 * scale, 6 * scale);
+                }
+            }
+        }
+
+        // rooftop detail: antenna spire w/ blinking beacon, or a low turret
+        ctx.globalAlpha = 1;
+        ctx.shadowBlur = glow;
+        ctx.shadowColor = color;
+        if (hasSpire) {
+            ctx.strokeStyle = color;
+            ctx.lineWidth = Math.max(0.8, 1.2 * scale);
+            ctx.beginPath();
+            ctx.moveTo(x, y - h);
+            ctx.lineTo(x, y - h - h * 0.18);
+            ctx.stroke();
+            const blink = Math.sin(Date.now() * 0.008 + particle.x) > 0.2;
+            ctx.fillStyle = blink ? '#ffffff' : withAlpha('#ff3140', 0.5);
+            ctx.beginPath();
+            ctx.arc(x, y - h - h * 0.18, 2.4 * scale, 0, Math.PI * 2);
+            ctx.fill();
+        } else if (hasTurret) {
+            ctx.fillStyle = '#0a0a0f';
+            ctx.fillRect(x - w * 0.18, y - h - h * 0.05, w * 0.36, h * 0.05);
+            ctx.strokeStyle = withAlpha(color, 0.7);
+            ctx.lineWidth = Math.max(0.6, scale * 0.8);
+            ctx.strokeRect(x - w * 0.18, y - h - h * 0.05, w * 0.36, h * 0.05);
+        }
+
+        ctx.globalAlpha = 1.0;
+        ctx.shadowBlur = 0;
     }
     drawBackground(ctx, width, height, bgColor) {
-        ctx.fillStyle = bgColor;
+        ctx.fillStyle = '#000000';
         ctx.fillRect(0, 0, width, height);
-        ctx.fillStyle = 'rgba(0,0,0,0.1)';
-        ctx.fillRect(0, 0, width, height);
+
+        // subtle sky gradient behind the skyline
+        const sky = ctx.createLinearGradient(0, 0, 0, height / 2);
+        sky.addColorStop(0, '#04040c');
+        sky.addColorStop(1, '#000000');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, width, height / 2);
+
+        // synthwave sun sitting on the horizon
+        const horizon = height * 0.5 + Math.sin(Date.now() * 0.0008) * 6;
+        const sunR = Math.min(width, height) * 0.34;
+        const sun = ctx.createRadialGradient(width / 2, horizon, 0, width / 2, horizon, sunR);
+        sun.addColorStop(0, 'rgba(255, 80, 120, 0.55)');
+        sun.addColorStop(0.5, 'rgba(150, 40, 120, 0.3)');
+        sun.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = sun;
+        ctx.fillRect(width / 2 - sunR, horizon - sunR, sunR * 2, sunR * 2);
+
+        // horizontal scan cuts through the sun (classic retrowave)
+        ctx.fillStyle = '#000000';
+        for (let i = 0; i < 5; i++) {
+            const sy = horizon - sunR * 0.5 + i * sunR * 0.22;
+            ctx.fillRect(width / 2 - sunR, sy, sunR * 2, 2 + i);
+        }
+
+        // perspective floor grid converging on the horizon
+        ctx.strokeStyle = 'rgba(0, 255, 255, 0.18)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = -24; i <= 24; i++) {
+            ctx.moveTo(width / 2 + i * 100, height);
+            ctx.lineTo(width / 2 + i * 18, horizon);
+        }
+        ctx.stroke();
+        for (let i = 0; i < 16; i++) {
+            const y = horizon + Math.pow(i / 16, 2.2) * (height - horizon);
+            ctx.strokeStyle = `rgba(0, 255, 255, ${0.12 * (1 - i / 16)})`;
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(width, y);
+            ctx.stroke();
+        }
+
+        // glowing horizon line
+        ctx.strokeStyle = `rgba(0, 255, 255, ${0.4 + Math.sin(Date.now() * 0.002) * 0.15})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, horizon);
+        ctx.lineTo(width, horizon);
+        ctx.stroke();
     }
 }
+
+// ============================================================================
+// Tron Circuit
+// ============================================================================
 
 class TronCircuitTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
@@ -130,45 +469,236 @@ class TronCircuitTheme extends Theme {
         }
     }
     draw(ctx, particle, width, height) {
-        const scale = 1000 / particle.z;
+        const scale = Math.min(1000 / Math.max(particle.z, 1), MAX_PROJECTION_SCALE);
         const x = particle.x * scale + width / 2;
         const y = particle.y * scale + height / 2;
-        ctx.strokeStyle = particle.color;
-        ctx.lineWidth = 5 * scale;
+        const L = 34 * scale;
+
+        // Cull off-screen circuitry before building huge paths
+        if (x < -L * 2.5 || x > width + L * 2.5 || y < -L * 2.5 || y > height + L * 2.5) return;
+
+        const depthFactor = 1 - (particle.z / 1000);
+        const color = particle.color;
+        // deterministic flip so traces don't all bend the same way
+        const flip = prand2(particle.x * 31.7, particle.y * 63.1) > 0.5 ? 1 : -1;
+
+        // PCB trace polyline (right, down, right, down, right)
+        const pts = [
+            [x, y],
+            [x + L, y],
+            [x + L, y + L * 0.55 * flip],
+            [x + L * 1.55, y + L * 0.55 * flip],
+            [x + L * 1.55, y + L * 0.95 * flip],
+            [x + L * 2.3, y + L * 0.95 * flip]
+        ];
+
+        // colored trace with a glowing edge
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.shadowBlur = Math.min(12 * scale * depthFactor, 36);
+        ctx.shadowColor = color;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3 * scale;
+        ctx.globalAlpha = 0.3 + depthFactor * 0.7;
         ctx.beginPath();
-        ctx.moveTo(x, y);
-        ctx.lineTo(x + 50 * scale, y);
+        ctx.moveTo(pts[0][0], pts[0][1]);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
         ctx.stroke();
+
+        // white inner "filament" line so the trace reads as lit from within
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = withAlpha('#ffffff', 0.5 * depthFactor);
+        ctx.lineWidth = Math.max(0.7, scale * 0.9);
+        ctx.stroke();
+
+        // glowing junction pads
+        ctx.fillStyle = '#ffffff';
+        pts.forEach(([px, py], i) => {
+            const pr = (1.6 + depthFactor * 1.4) * scale * (i === 0 ? 1.25 : 1);
+            ctx.beginPath();
+            ctx.arc(px, py, pr, 0, Math.PI * 2);
+            ctx.fill();
+        });
+        ctx.restore();
+
+        // IC chip soldered onto the first junction, with pins
+        const cx = pts[1][0], cy = pts[1][1];
+        const chip = 5 * scale;
+        ctx.save();
+        ctx.fillStyle = '#0a0a10';
+        ctx.fillRect(cx - chip, cy - chip, chip * 2, chip * 2);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.4 * scale;
+        ctx.strokeRect(cx - chip, cy - chip, chip * 2, chip * 2);
+        ctx.fillStyle = withAlpha('#ffffff', 0.85);
+        for (let i = 0; i < 3; i++) {
+            const py = cy - chip + (i + 0.5) * (chip * 2 / 3);
+            ctx.fillRect(cx - chip - 2 * scale, py - scale * 0.6, 2 * scale, 1.2 * scale);
+            ctx.fillRect(cx + chip, py - scale * 0.6, 2 * scale, 1.2 * scale);
+        }
+        ctx.restore();
+
+        // data packet travelling along the trace (~1.5s per traversal)
+        const cum = [0];
+        for (let i = 1; i < pts.length; i++) {
+            cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+        }
+        const total = cum[cum.length - 1] || 1;
+        const s = (Date.now() * 0.045 * scale * (0.5 + depthFactor)) % total;
+        for (let seg = 1; seg < pts.length; seg++) {
+            if (s <= cum[seg]) {
+                const segLen = cum[seg] - cum[seg - 1] || 1;
+                const tF = (s - cum[seg - 1]) / segLen;
+                const bx = pts[seg - 1][0] + (pts[seg][0] - pts[seg - 1][0]) * tF;
+                const by = pts[seg - 1][1] + (pts[seg][1] - pts[seg - 1][1]) * tF;
+                ctx.save();
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.shadowBlur = 8 * scale;
+                ctx.shadowColor = '#ffffff';
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(bx, by, 2.4 * scale, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.restore();
+                break;
+            }
+        }
     }
     drawBackground(ctx, width, height, bgColor) {
-        ctx.fillStyle = bgColor;
+        ctx.fillStyle = '#05050a';
         ctx.fillRect(0, 0, width, height);
-        ctx.fillStyle = 'rgba(0,0,0,0.1)';
+
+        // faint circuit-pad grid
+        ctx.strokeStyle = 'rgba(0, 255, 255, 0.06)';
+        ctx.lineWidth = 1;
+        const gridSize = 90;
+        for (let x = 0; x < width; x += gridSize) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, height);
+            ctx.stroke();
+        }
+        for (let y = 0; y < height; y += gridSize) {
+            ctx.beginPath();
+            ctx.moveTo(0, y);
+            ctx.lineTo(width, y);
+            ctx.stroke();
+        }
+
+        // soft central glow to lift the board out of pure black
+        const v = ctx.createRadialGradient(width / 2, height / 2, 0, width / 2, height / 2, Math.max(width, height) * 0.7);
+        v.addColorStop(0, 'rgba(0, 255, 255, 0.06)');
+        v.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = v;
         ctx.fillRect(0, 0, width, height);
     }
 }
 
+// ============================================================================
+// Tron Arena (Disc Arena)
+// ============================================================================
+
 class TronArenaTheme extends Theme {
+    // A puck game: glowing discs bounce around the arena, leaving energy
+    // trails and firing expanding echo rings — lively instead of static rings.
     update(particle, audioBoost, width, height, speedValue) {
-        particle.angle += particle.rotationSpeed * 0.1 * audioBoost;
-        particle.x += Math.cos(particle.angle) * 0.5 * audioBoost;
-        particle.y += Math.sin(particle.angle) * 0.5 * audioBoost;
-        if (particle.x < -width) particle.x = width;
-        if (particle.x > width) particle.x = -width;
-        if (particle.y < -height) particle.y = height;
-        if (particle.y > height) particle.y = -height;
+        const spd = Math.max(speedValue, 0.1) * audioBoost;
+        particle.x += particle.vx * spd;
+        particle.y += particle.vy * spd;
+
+        // bounce off the arena walls
+        if (particle.x < 20 || particle.x > width - 20) particle.vx *= -1;
+        if (particle.y < 20 || particle.y > height - 20) particle.vy *= -1;
+        particle.x = Math.max(20, Math.min(width - 20, particle.x));
+        particle.y = Math.max(20, Math.min(height - 20, particle.y));
+
+        // echo ring fired periodically
+        if (particle.ringTimer === undefined) particle.ringTimer = Math.random() * 50 + 20;
+        if (particle.ringAge === undefined) particle.ringAge = -1;
+        if (--particle.ringTimer <= 0) {
+            particle.ringTimer = Math.random() * 70 + 40;
+            particle.ringAge = 0;
+        } else if (particle.ringAge >= 0) {
+            particle.ringAge++;
+        }
     }
     draw(ctx, particle, width, height) {
-        ctx.strokeStyle = particle.color;
-        ctx.lineWidth = 3;
+        const color = particle.color;
+        const t = Date.now() * 0.001;
+        const R = particle.size * 12;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+
+        // energy trail behind the moving puck
+        ctx.strokeStyle = withAlpha(color, 0.55);
+        ctx.lineWidth = R * 0.45;
+        ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.size * 20, 0, Math.PI * 2);
+        ctx.moveTo(particle.x - particle.vx * 7, particle.y - particle.vy * 7);
+        ctx.lineTo(particle.x, particle.y);
         ctx.stroke();
+
+        // stationary field ring, gently pulsing
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.5 + 0.35 * Math.sin(t * 3 + particle.z);
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.size * 5, 0, Math.PI * 2);
+        ctx.arc(particle.x, particle.y, R, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // bright core + halo
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = withAlpha('#ffffff', 0.4);
+        ctx.beginPath();
+        ctx.arc(particle.x, particle.y, R * 0.8, 0, Math.PI * 2);
         ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(particle.x, particle.y, R * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // expanding echo ring radiating outward
+        if (particle.ringAge !== undefined && particle.ringAge >= 0 && particle.ringAge < 45) {
+            const rr = R * 0.6 + particle.ringAge * (Math.max(width, height) * 0.02);
+            ctx.globalAlpha = (1 - particle.ringAge / 45) * 0.7;
+            ctx.strokeStyle = particle.isAccent ? '#ff9a30' : color;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(particle.x, particle.y, rr, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+
+        ctx.restore();
+        ctx.globalAlpha = 1;
+    }
+    drawBackground(ctx, width, height, bgColor) {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, width, height);
+
+        // Dynamic floor grid
+        ctx.strokeStyle = 'rgba(0, 255, 255, 0.1)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = -30; i <= 30; i++) {
+            ctx.moveTo(width / 2 + i * 50, height);
+            ctx.lineTo(width / 2 + i * 10, height / 2);
+        }
+        ctx.stroke();
+
+        // Pulsing horizon line
+        const horizonAlpha = 0.2 + Math.sin(Date.now() * 0.002) * 0.1;
+        ctx.strokeStyle = `rgba(0, 255, 255, ${horizonAlpha})`;
+        ctx.beginPath();
+        ctx.moveTo(0, height / 2);
+        ctx.lineTo(width, height / 2);
+        ctx.stroke();
     }
 }
+
+// ============================================================================
+// Warp Speed
+// ============================================================================
 
 class WarpTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
@@ -180,14 +710,44 @@ class WarpTheme extends Theme {
         }
     }
     draw(ctx, particle, width, height) {
-        const scale = 1000 / particle.z;
-        const x = (particle.x || 0) * scale + width / 2;
-        const y = (particle.y || 0) * scale + height / 2;
+        const scale = Math.min(1000 / Math.max(particle.z, 1), MAX_PROJECTION_SCALE);
+        const x = width / 2 + particle.x * scale;
+        const y = height / 2 + particle.y * scale;
+
+        // Cull off-screen stars before stroking streaks
+        if (x < -width || x > width * 2 || y < -height || y > height * 2) return;
+
+        const depth = 1 - particle.z / 1000;
+        const size = Math.max(0.5, particle.size * scale);
+
+        // Streak pointing away from the screen center (speed illusion)
+        let dx = x - width / 2;
+        let dy = y - height / 2;
+        const len = Math.hypot(dx, dy) || 1;
+        dx /= len;
+        dy /= len;
+        const streak = Math.min(size * 6, 30 + depth * 70);
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = withAlpha(particle.color, 0.4 + depth * 0.4);
+        ctx.lineWidth = Math.max(1, size * 0.35);
         ctx.beginPath();
-        ctx.arc(x, y, particle.size * scale, 0, Math.PI * 2);
+        ctx.moveTo(x, y);
+        ctx.lineTo(x - dx * streak, y - dy * streak);
+        ctx.stroke();
+
+        ctx.fillStyle = particle.color;
+        ctx.beginPath();
+        ctx.arc(x, y, Math.max(1, size * 0.8), 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
     }
 }
+
+// ============================================================================
+// Tunnel Vision
+// ============================================================================
 
 class TunnelTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
@@ -195,22 +755,55 @@ class TunnelTheme extends Theme {
         if (particle.z <= 0) particle.z = 1000;
     }
     draw(ctx, particle, width, height) {
-        const scale = 1000 / particle.z;
-        const size = 100 * scale;
-        ctx.lineWidth = 2;
+        const scale = Math.min(1000 / Math.max(particle.z, 1), MAX_PROJECTION_SCALE);
+        const size = 120 * scale;
+
+        // Ring has expanded past the camera — skip before stroking a giant polygon
+        if (size > Math.max(width, height)) return;
+
+        const depthFactor = 1 - particle.z / 1000;
+
+        ctx.save();
+        ctx.globalAlpha = 0.12 + depthFactor * 0.88;
         ctx.strokeStyle = particle.color;
+        ctx.lineWidth = 1 + 3 * depthFactor;
+        ctx.fillStyle = withAlpha(particle.color, 0.05 * depthFactor);
+
         ctx.beginPath();
         for (let i = 0; i < particle.sides; i++) {
             const angle = (i * 2 * Math.PI) / particle.sides;
-            const x = width / 2 + size * Math.cos(angle);
-            const y = height / 2 + size * Math.sin(angle);
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
+            const rx = width / 2 + size * Math.cos(angle);
+            const ry = height / 2 + size * Math.sin(angle);
+            if (i === 0) ctx.moveTo(rx, ry);
+            else ctx.lineTo(rx, ry);
         }
         ctx.closePath();
+        ctx.fill();
         ctx.stroke();
+        ctx.restore();
+    }
+    drawBackground(ctx, width, height, bgColor) {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, width, height);
+
+        // Pulsing portal glow at the tunnel mouth
+        const pulse = 0.5 + 0.5 * Math.sin(Date.now() * 0.003);
+        const grad = ctx.createRadialGradient(
+            width / 2, height / 2, 0,
+            width / 2, height / 2, Math.min(width, height) * 0.55
+        );
+        grad.addColorStop(0, `rgba(255, 255, 255, ${0.14 + 0.10 * pulse})`);
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
     }
 }
+
+// ============================================================================
+// Matrix (Digital Rain)
+// ============================================================================
+
+const MATRIX_CHARS = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ0123456789ABCDEF';
 
 class MatrixTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
@@ -218,118 +811,414 @@ class MatrixTheme extends Theme {
         if (particle.y > height) particle.y = -20;
     }
     draw(ctx, particle, width, height) {
-        ctx.fillRect(particle.x, particle.y, 2, 10 * particle.size);
+        if (!particle.char || Math.random() < 0.02) {
+            particle.char = MATRIX_CHARS[Math.floor(Math.random() * MATRIX_CHARS.length)];
+        }
+        ctx.font = `${8 + particle.size * 4}px monospace`;
+        ctx.textBaseline = 'top';
+
+        // Bright white "lead" glyphs with a colored glow
+        if (Math.random() > 0.92) {
+            ctx.fillStyle = '#ffffff';
+            ctx.shadowBlur = 8;
+            ctx.shadowColor = particle.color;
+            ctx.fillText(particle.char, particle.x, particle.y);
+            ctx.shadowBlur = 0;
+        } else {
+            ctx.fillStyle = particle.color;
+            ctx.fillText(particle.char, particle.x, particle.y);
+        }
+    }
+    drawBackground(ctx, width, height, bgColor) {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, width, height);
+        const grad = ctx.createLinearGradient(0, 0, 0, height);
+        grad.addColorStop(0, 'rgba(0, 180, 90, 0.05)');
+        grad.addColorStop(1, 'rgba(0, 40, 20, 0.12)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
     }
 }
 
+// ============================================================================
+// Bubbles
+// ============================================================================
+
 class BubblesTheme extends Theme {
+    // Real-bubble physics: bubbles rise steadily with a little sideways swirl.
     update(particle, audioBoost, width, height, speedValue) {
-        particle.x += particle.vx * 0.2 * audioBoost;
-        particle.y += particle.vy * 0.2 * audioBoost;
-        if (particle.x < -100) particle.x = width + 100;
-        if (particle.x > width + 100) particle.x = -100;
-        if (particle.y < -100) particle.y = height + 100;
-        if (particle.y > height + 100) particle.y = -100;
+        const time = Date.now() * 0.001;
+        particle.y -= speedValue * 0.5 * audioBoost * particle.speedMult;
+        particle.x += (Math.sin(time * 1.4 + particle.z * 5) * 0.7 + particle.vx * 0.15) * audioBoost;
+
+        if (particle.y + 60 < 0) {
+            particle.y = height + 40;
+            particle.x = Math.random() * width;
+        }
+        if (particle.x < -60) particle.x = width + 60;
+        if (particle.x > width + 60) particle.x = -60;
     }
     draw(ctx, particle, width, height) {
-        ctx.globalAlpha = particle.opacity;
+        const r = particle.size * 9 * (1 + Math.sin(Date.now() * 0.002 + particle.z) * 0.08);
+        const x = particle.x, y = particle.y;
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.25, particle.opacity);
+
+        // faint transparent body — a bubble is mostly empty space
+        ctx.fillStyle = withAlpha(particle.color, 0.07);
         ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.size * 10, 0, Math.PI * 2);
+        ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.globalAlpha = 1;
+
+        // crisp rim outline
+        ctx.strokeStyle = withAlpha(particle.color, 0.6);
+        ctx.lineWidth = Math.max(1.2, r * 0.045);
+        ctx.beginPath();
+        ctx.arc(x, y, r * 0.97, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // soap-film bands along the bottom (light refracting through the film)
+        ctx.strokeStyle = 'rgba(190, 230, 255, 0.4)';
+        ctx.lineWidth = Math.max(1, r * 0.07);
+        ctx.beginPath();
+        ctx.arc(x, y + r * 0.12, r * 0.88, Math.PI * 0.15, Math.PI * 0.85);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255, 194, 224, 0.3)';
+        ctx.beginPath();
+        ctx.arc(x, y + r * 0.12, r * 0.82, Math.PI * 0.2, Math.PI * 0.8);
+        ctx.stroke();
+
+        // crescent specular highlight, upper-left
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.beginPath();
+        ctx.ellipse(x - r * 0.32, y - r * 0.36, r * 0.16, r * 0.09, -0.6, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
     }
 }
+
+// ============================================================================
+// Orbs — the original "big translucent circles of varied sizes" look
+// ============================================================================
+
+class OrbsTheme extends Theme {
+    update(particle, audioBoost, width, height, speedValue) {
+        const time = Date.now() * 0.001;
+        // large translucent orbs drifting slowly, with gentle sine sway
+        particle.x += (particle.vx * 0.12 + Math.sin(time * 0.8 + particle.z * 7) * 0.6) * audioBoost;
+        particle.y += (particle.vy * 0.12 + Math.sin(time * 0.5 + particle.z * 3.3) * 0.4) * audioBoost;
+
+        if (particle.x < -60) particle.x = width + 60;
+        if (particle.x > width + 60) particle.x = -60;
+        if (particle.y < -40) particle.y = height + 40;
+        if (particle.y > height + 40) particle.y = -40;
+    }
+    draw(ctx, particle, width, height) {
+        // various large sizes, translucent so layers overlap nicely
+        const r = particle.size * 11;
+        ctx.save();
+        ctx.globalAlpha = particle.opacity * 0.8 + 0.2;
+        ctx.fillStyle = particle.color;
+        ctx.beginPath();
+        ctx.arc(particle.x, particle.y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        // faint rim so edges stay visible against similar-colored neighbors
+        ctx.strokeStyle = withAlpha('#ffffff', 0.12);
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(particle.x, particle.y, r - 1, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+// ============================================================================
+// Confetti
+// ============================================================================
 
 class ConfettiTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
-        particle.y += speedValue * 0.8 * audioBoost;
-        particle.angle += particle.rotationSpeed * audioBoost;
-        if (particle.y > height) particle.y = -20;
+        const time = Date.now() * 0.001;
+        const wind = Math.sin(time + particle.x * 0.01) * 1.2;
+        particle.x += (particle.vx * 0.5 + wind) * audioBoost;
+
+        const flutter = Math.cos(time * 2 + particle.y * 0.01) * 0.5;
+        particle.y += (speedValue * 1.2 + flutter) * audioBoost;
+
+        particle.angle += particle.rotationSpeed * audioBoost * 3;
+
+        if (particle.y > height) {
+            particle.y = -20;
+            particle.x = Math.random() * width;
+        }
     }
     draw(ctx, particle, width, height) {
         ctx.save();
         ctx.translate(particle.x, particle.y);
         ctx.rotate(particle.angle);
-        ctx.fillRect(-2, -2, 4, 8);
+
+        const sizeW = particle.size * 4;
+        const sizeH = particle.size * 8;
+
+        // 3D flip
+        const flip = Math.sin(Date.now() * 0.01 + particle.z);
+        ctx.scale(Math.max(0.15, Math.abs(flip)), 1);
+
+        // Shaded body so confetti reads as a physical piece of paper
+        const grad = ctx.createLinearGradient(0, -sizeH / 2, 0, sizeH / 2);
+        grad.addColorStop(0, withAlpha(particle.color, 1));
+        grad.addColorStop(1, withAlpha(particle.color, 0.5));
+
+        if (particle.shapeType % 2 === 0) {
+            ctx.fillStyle = grad;
+            ctx.shadowBlur = 5;
+            ctx.shadowColor = particle.color;
+            ctx.fillRect(-sizeW / 2, -sizeH / 2, sizeW, sizeH);
+            ctx.shadowBlur = 0;
+            // Top highlight strip
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.fillRect(-sizeW / 2, -sizeH / 2, sizeW, sizeH * 0.22);
+        } else {
+            ctx.fillStyle = particle.color;
+            ctx.shadowBlur = 5;
+            ctx.shadowColor = particle.color;
+            ctx.beginPath();
+            ctx.arc(0, 0, sizeW / 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
         ctx.restore();
     }
 }
 
+// ============================================================================
+// Snow
+// ============================================================================
+
 class SnowTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
-        particle.y += speedValue * 0.3 * audioBoost;
-        particle.x += Math.sin(Date.now() * 0.001) * 0.5 * audioBoost;
-        if (particle.y > height) particle.y = -10;
-    }
-    draw(ctx, particle, width, height) {
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.size * 0.5, 0, Math.PI * 2);
-        ctx.fill();
-    }
-}
-
-class BeachTheme extends Theme {
-    update(particle, audioBoost, width, height, speedValue) {
-        particle.x += particle.vx * 0.1 * audioBoost;
-        particle.y += particle.vy * 0.1 * audioBoost;
         const time = Date.now() * 0.001;
-        const mainWaveY = height * 0.4 + Math.sin(time * 0.5) * (height * 0.2);
-        if (particle.y > mainWaveY + 50) {
-            particle.life -= 0.02;
-            if (particle.life <= 0) particle.reset();
-        } else {
-            particle.life = 1.0;
+        // "depth": bigger flakes are nearer — fall faster and sway more widely
+        const depth = 0.5 + (particle.size - 1) / 3;
+        const gust = Math.sin(time * 0.4) * 1.4; // slow, shifting wind
+
+        // smooth sideways sway with a per-flake phase so flakes never move in lockstep
+        particle.x += (gust * 0.6 + Math.sin(time * 1.7 + particle.z * 12.7) * 1.6 * depth) * audioBoost;
+        particle.y += speedValue * 0.35 * depth * audioBoost;
+
+        if (particle.x < -30) particle.x = width + 30;
+        if (particle.x > width + 30) particle.x = -30;
+        if (particle.y > height + 30) {
+            particle.y = -20;
+            particle.x = Math.random() * width; // re-jitter so columns don't align
         }
-        if (particle.x < 0 || particle.x > width) particle.vx *= -1;
-        if (particle.y < 0 || particle.y > height) particle.vy *= -1;
     }
     draw(ctx, particle, width, height) {
-        ctx.globalAlpha = particle.life;
-        ctx.fillStyle = 'white';
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.size * 2, 0, Math.PI * 2);
-        ctx.fill();
+        const r = 0.7 + particle.size * 0.8;
+        const depth = 0.5 + (particle.size - 1) / 3;
+        const alpha = 0.35 + depth * 0.55;
+        const kind = particle.shapeType % 3; // 0 = dot, 1 = crystal, 2 = airy spark
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = alpha;
+
+        if (kind === 1) {
+            // six-arm crystal, slowly rotating
+            ctx.translate(particle.x, particle.y);
+            ctx.rotate(Math.sin(Date.now() * 0.0008 + particle.z) * 0.4);
+            ctx.strokeStyle = withAlpha(particle.color, 0.95);
+            ctx.lineWidth = 1;
+            for (let i = 0; i < 6; i++) {
+                const a = (i * Math.PI) / 3;
+                ctx.beginPath();
+                ctx.moveTo(0, 0);
+                ctx.lineTo(Math.cos(a) * r * 2.6, Math.sin(a) * r * 2.6);
+                ctx.stroke();
+                const bx = Math.cos(a) * r * 1.5;
+                const by = Math.sin(a) * r * 1.5;
+                ctx.beginPath();
+                ctx.moveTo(bx, by);
+                ctx.lineTo(bx + Math.cos(a - 0.55) * r * 0.9, by + Math.sin(a - 0.55) * r * 0.9);
+                ctx.moveTo(bx, by);
+                ctx.lineTo(bx + Math.cos(a + 0.55) * r * 0.9, by + Math.sin(a + 0.55) * r * 0.9);
+                ctx.stroke();
+            }
+        } else {
+            // soft halo + bright core
+            ctx.fillStyle = withAlpha(particle.color, 0.25);
+            ctx.beginPath();
+            ctx.arc(particle.x, particle.y, kind === 2 ? r * 1.6 : r * 2.6, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.fillStyle = withAlpha(particle.color, 0.95);
+            ctx.beginPath();
+            ctx.arc(particle.x, particle.y, r * 0.75, 0, Math.PI * 2);
+            ctx.fill();
+
+            if (kind === 2) {
+                ctx.fillStyle = '#ffffff';
+                ctx.beginPath();
+                ctx.arc(particle.x, particle.y, r * 0.3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
         ctx.globalAlpha = 1;
     }
     drawBackground(ctx, width, height, bgColor) {
-        const sandGrad = ctx.createLinearGradient(0, 0, 0, height);
-        sandGrad.addColorStop(0, '#0066cc');
-        sandGrad.addColorStop(0.3, '#00aaff');
-        sandGrad.addColorStop(0.45, '#4da6ff');
-        sandGrad.addColorStop(0.5, '#c2b280');
-        sandGrad.addColorStop(0.7, '#f2d2a9');
-        sandGrad.addColorStop(1, '#e6be8a');
-        ctx.fillStyle = sandGrad;
+        ctx.fillStyle = bgColor;
         ctx.fillRect(0, 0, width, height);
+        // soft night-blue wash so white flakes read clearly on any dark bg
+        const g = ctx.createLinearGradient(0, 0, 0, height);
+        g.addColorStop(0, withAlpha('#1a2440', 0.35));
+        g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, width, height);
+    }
+}
 
+// ============================================================================
+// Tropical Beach
+// ============================================================================
+
+class BeachTheme extends Theme {
+    // Particles are surf foam/spray that drifts along the shoreline: bubbles
+    // get pushed by the water, pop as they land on the sand, then respawn
+    // somewhere else along the shore.
+    update(particle, audioBoost, width, height, speedValue) {
         const time = Date.now() * 0.001;
+        const shoreY = height * 0.58 + Math.sin(time * 0.5) * height * 0.04;
+
+        // initialize per-particle surf offset (respawn sets it explicitly below)
+        if (particle.puff === undefined) particle.puff = (Math.random() - 0.5) * 40;
+
+        // drift slowly sideways, with a little per-particle sway
+        particle.x += (particle.vx * 0.25 + Math.sin(time * 1.3 + particle.z * 7) * 0.4) * audioBoost;
+
+        // relax toward the shoreline so foam sits in the surf zone
+        const targetY = shoreY + Math.sin(particle.x * 0.02 + time) * 12 + particle.puff;
+        particle.y += (targetY - particle.y) * 0.04 * audioBoost;
+
+        if (particle.x < -40) particle.x = width + 40;
+        if (particle.x > width + 40) particle.x = -40;
+
+        // bubbles pop; respawn somewhere new along the shore
+        particle.life -= 0.012 * audioBoost;
+        if (particle.life <= 0) {
+            particle.reset();
+            particle.life = 0.6 + Math.random() * 0.4;
+            particle.puff = (Math.random() - 0.5) * 40;
+            particle.y = shoreY + particle.puff;
+            particle.x = Math.random() * width;
+        }
+    }
+    draw(ctx, particle, width, height) {
+        const time = Date.now() * 0.001;
+        const twinkle = 0.5 + 0.5 * Math.sin(time * 0.01 + particle.x * 0.04 + particle.z * 9);
+        const alpha = Math.max(0, particle.life) * (0.35 + twinkle * 0.5);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        // soft foam fleck, stretched along the surf line
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(particle.x, particle.y, particle.size * 3.2, particle.size * 1.1, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // glint
+        ctx.fillStyle = withAlpha('#dff6ff', 1);
+        ctx.beginPath();
+        ctx.arc(particle.x - particle.size, particle.y - particle.size * 0.4, particle.size * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        ctx.globalAlpha = 1;
+    }
+    drawBackground(ctx, width, height, bgColor) {
+        const w = width, h = height;
+        const time = Date.now() * 0.001;
+        const horizon = h * 0.52 + Math.sin(time * 0.3) * h * 0.015;
+        const waterline = horizon + h * 0.16 + Math.sin(time * 0.45) * h * 0.02;
+
+        // --- warm dusk sky ---
+        const sky = ctx.createLinearGradient(0, 0, 0, horizon + 10);
+        sky.addColorStop(0, '#1b2a5b');
+        sky.addColorStop(0.5, '#3f6ea8');
+        sky.addColorStop(0.8, '#7fb8d6');
+        sky.addColorStop(1, '#ffe3b3');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, w, horizon + 10);
+
+        // --- low sun sitting on the horizon, with a soft glow ---
+        const sunX = w * 0.72;
+        const sun = ctx.createRadialGradient(sunX, horizon, 0, sunX, horizon, h * 0.16);
+        sun.addColorStop(0, 'rgba(255, 244, 210, 0.95)');
+        sun.addColorStop(0.35, 'rgba(255, 204, 120, 0.5)');
+        sun.addColorStop(1, 'rgba(255, 204, 120, 0)');
+        ctx.fillStyle = sun;
+        ctx.fillRect(sunX - h * 0.16, horizon - h * 0.16, h * 0.32, h * 0.32);
+
+        // --- ocean band (horizon -> waterline) ---
+        const ocean = ctx.createLinearGradient(0, horizon, 0, waterline);
+        ocean.addColorStop(0, '#0d6ea8');
+        ocean.addColorStop(1, '#3fa8d8');
+        ctx.fillStyle = ocean;
+        ctx.fillRect(0, horizon, w, waterline - horizon);
+
+        // --- animated wave crests just below the horizon ---
+        ctx.save();
         for (let i = 0; i < 3; i++) {
-            const offset = i * 1.5;
-            const waveY = height * 0.4 + Math.sin(time * 0.5 + offset) * (height * 0.15);
-            const waveColor = `rgba(0, 119, 190, ${0.4 - (i * 0.1)})`;
-            ctx.fillStyle = waveColor;
+            const baseY = horizon + i * h * 0.012;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${0.30 - i * 0.08})`;
+            ctx.lineWidth = 1.5 + i * 0.4;
             ctx.beginPath();
-            ctx.moveTo(0, height);
-            ctx.lineTo(0, waveY);
-            for (let x = 0; x <= width; x += 40) {
-                const y = waveY + Math.sin(x * 0.005 + time + offset) * 15;
-                ctx.lineTo(x, y);
-            }
-            ctx.lineTo(width, height);
-            ctx.closePath();
-            ctx.fill();
-            ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
-            ctx.lineWidth = 3;
-            ctx.beginPath();
-            ctx.moveTo(0, waveY);
-            for (let x = 0; x <= width; x += 40) {
-                const y = waveY + Math.sin(x * 0.005 + time + offset) * 15;
-                ctx.lineTo(x, y);
+            ctx.moveTo(0, baseY);
+            for (let x = 0; x <= w; x += 48) {
+                ctx.lineTo(x, baseY + Math.sin(x * 0.01 + time * 0.8 + i * 2) * 6);
             }
             ctx.stroke();
         }
+
+        // --- sand below the waterline ---
+        const sand = ctx.createLinearGradient(0, waterline, 0, h);
+        sand.addColorStop(0, '#d9b380');
+        sand.addColorStop(0.3, '#f0d3a0');
+        sand.addColorStop(1, '#e3bd8a');
+        ctx.fillStyle = sand;
+        ctx.fillRect(0, waterline, w, h - waterline);
+
+        // --- wet-sand band that breathes with the surf ---
+        ctx.fillStyle = 'rgba(140, 110, 90, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(0, waterline + h * 0.02);
+        for (let x = 0; x <= w; x += 48) {
+            ctx.lineTo(x, waterline + h * 0.02 + Math.sin(x * 0.012 + time * 0.9) * 6);
+        }
+        ctx.lineTo(w, waterline + h * 0.14);
+        ctx.lineTo(0, waterline + h * 0.14);
+        ctx.closePath();
+        ctx.fill();
+
+        // --- bright foam edge right on the waterline ---
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(0, waterline);
+        for (let x = 0; x <= w; x += 48) {
+            ctx.lineTo(x, waterline + Math.sin(x * 0.012 + time * 0.9) * 6);
+        }
+        ctx.stroke();
+        ctx.restore();
     }
 }
+
+// ============================================================================
+// Geometric Shapes
+// ============================================================================
 
 class ShapesTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
@@ -343,6 +1232,16 @@ class ShapesTheme extends Theme {
         ctx.save();
         ctx.translate(particle.x, particle.y);
         ctx.rotate(particle.angle + Date.now() * 0.001 * particle.rotationSpeed);
+
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = particle.color;
+        ctx.fillStyle = particle.color;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+        ctx.lineWidth = 1;
+
+        // Track whether we filled a path so we can add a delicate white rim
+        let needsStroke = true;
+
         if (particle.shapeType === 0) {
             ctx.beginPath();
             ctx.moveTo(0, 0);
@@ -366,11 +1265,18 @@ class ShapesTheme extends Theme {
             ctx.ellipse(0, 0, side, side / 2, 0, 0, Math.PI * 2);
             ctx.fill();
         } else if (particle.shapeType === 3) {
+            // Hollow ring: stronger colored stroke plus inner glow dot
             ctx.beginPath();
             ctx.arc(0, 0, side / 2, 0, Math.PI * 2);
-            ctx.lineWidth = 2;
+            ctx.lineWidth = 3;
             ctx.strokeStyle = particle.color;
             ctx.stroke();
+            ctx.shadowBlur = 0;
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.arc(0, 0, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            needsStroke = false;
         } else if (particle.shapeType === 4) {
             ctx.beginPath();
             ctx.moveTo(0, -side);
@@ -380,124 +1286,79 @@ class ShapesTheme extends Theme {
             ctx.closePath();
             ctx.fill();
         }
+
+        if (needsStroke && particle.shapeType !== 3) {
+            ctx.shadowBlur = 0;
+            ctx.stroke();
+        }
         ctx.restore();
     }
 }
+
+// ============================================================================
+// Flying Birds
+// ============================================================================
 
 class BirdsTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
-        particle.angle += particle.rotationSpeed * 0.05 * audioBoost;
-        particle.x += Math.sin(particle.angle) * 2 * audioBoost;
-        particle.y += Math.cos(particle.angle) * 2 * audioBoost;
-        if (particle.x < -width) particle.x = width;
-        if (particle.x > width) particle.x = -width;
-        if (particle.y < -height) particle.y = height;
-        if (particle.y > height) particle.y = -height;
+        // More organic movement: heading with a soft drift, plus body bob that
+        // stays in sync with each bird's wing flap so flight feels physical.
+        const flap = Math.sin(Date.now() * 0.015 + particle.z);
+        particle.angle += particle.rotationSpeed * 0.02 * audioBoost;
+        const drift = Math.sin(Date.now() * 0.001 + particle.x * 0.01) * 0.5;
+        particle.x += (Math.cos(particle.angle) * 2 + drift) * audioBoost;
+        particle.y += (Math.sin(particle.angle) * 1.2 + flap * 0.8) * audioBoost;
+
+        if (particle.x < -100) particle.x = width + 100;
+        if (particle.x > width + 100) particle.x = -100;
+        if (particle.y < -100) particle.y = height + 100;
+        if (particle.y > height + 100) particle.y = -100;
     }
     draw(ctx, particle, width, height) {
+        const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
+        const flap = Math.sin(Date.now() * 0.015 + particle.z) * 12;
+
         ctx.save();
         ctx.translate(particle.x, particle.y);
         ctx.rotate(particle.angle);
+
+        // gentle banking, subtle so the bird never reads as tumbling
+        ctx.rotate(Math.sin(Date.now() * 0.002 + particle.z) * 0.18);
+
+        // Broad continuous "gull" wing stroke — the two peaks flap opposite
+        // directions and meet at the body, so it reads as wings, not antennae.
         ctx.strokeStyle = particle.color;
-        ctx.lineWidth = 2;
-        const flap = Math.sin(Date.now() * 0.01) * 10;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3.4 * s;
         ctx.beginPath();
-        ctx.moveTo(-15, 0);
-        ctx.quadraticCurveTo(-5, -10 + flap, 0, 0);
-        ctx.quadraticCurveTo(5, -10 + flap, 15, 0);
+        ctx.moveTo(-14 * s, 2.5 * s);
+        ctx.quadraticCurveTo(-5 * s, (-9 + flap) * s, 0, 0);
+        ctx.quadraticCurveTo(5 * s, (-9 - flap) * s, 14 * s, 2.5 * s);
         ctx.stroke();
+
+        // Small torso centered at the wing joint (not hanging beneath them)
+        ctx.fillStyle = particle.color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 3 * s, 1.4 * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Head, forward and just above the wing line
+        ctx.beginPath();
+        ctx.arc(8 * s, -0.9 * s, 1.9 * s, 0, Math.PI * 2);
+        ctx.fill();
+
         ctx.restore();
     }
 }
 
-class DeathstarTheme extends Theme {
-    update(particle, audioBoost, width, height, speedValue) {
-        particle.angle += 0.01 * audioBoost;
-        if (particle.z < 1) particle.z = 1;
-        particle.z += (Math.random() - 0.5) * 0.1 * audioBoost;
-    }
-    draw(ctx, particle, width, height) {
-        const scale = 1000 / particle.z;
-        const x = width / 2 + Math.cos(particle.angle) * (100 * scale);
-        const y = height / 2 + Math.sin(particle.angle) * (100 * scale);
-        ctx.strokeStyle = particle.color;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(x, y, 20 * scale, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(x + 10 * scale, y - 10 * scale, 8 * scale, 0, Math.PI * 2);
-        ctx.stroke();
-        for (let i = 0; i < 8; i++) {
-            const angle = (i * Math.PI) / 4;
-            ctx.beginPath();
-            ctx.moveTo(x, y);
-            ctx.lineTo(x + Math.cos(angle) * 20 * scale, y + Math.sin(angle) * 20 * scale);
-            ctx.stroke();
-        }
-    }
-}
-
-class TempestTheme extends Theme {
-    update(particle, audioBoost, width, height, speedValue) {
-        particle.z -= speedValue * 4 * audioBoost;
-        if (particle.z <= 0) {
-            particle.z = 1000;
-            particle.angle = Math.random() * Math.PI * 2;
-            particle.size = Math.random() * 5 + 2;
-        }
-    }
-    draw(ctx, particle, width, height) {
-        const scale = 1000 / particle.z;
-        const x = width / 2 + Math.cos(particle.angle) * (50 * scale);
-        const y = height / 2 + Math.sin(particle.angle) * (50 * scale);
-        const size = particle.size * scale;
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = particle.color;
-        ctx.beginPath();
-        ctx.arc(x, y, size, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.fillStyle = 'white';
-        ctx.fillRect(x - 1, y - 1, 2, 2);
-    }
-}
-
-class LightsaberTheme extends Theme {
-    update(particle, audioBoost, width, height, speedValue) {
-        particle.x += particle.vx * audioBoost;
-        particle.y += particle.vy * audioBoost;
-        if (particle.x < 0 || particle.x > width) particle.vx *= -1;
-        if (particle.y < 0 || particle.y > height) particle.vy *= -1;
-    }
-    draw(ctx, particle, width, height) {
-        ctx.lineWidth = 10;
-        ctx.strokeStyle = particle.color;
-        ctx.shadowBlur = 20;
-        ctx.shadowColor = particle.color;
-        ctx.beginPath();
-        ctx.moveTo(particle.x, particle.y);
-        ctx.lineTo(particle.x + Math.cos(particle.angle) * 300, particle.y + Math.sin(particle.angle) * 300);
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-    }
-}
-
-class StarsTheme extends Theme {
-    update(particle, audioBoost, width, height, speedValue) {
-        particle.x += particle.vx * audioBoost;
-        particle.y += particle.vy * audioBoost;
-        if (particle.x < 0 || particle.x > width) particle.vx *= -1;
-        if (particle.y < 0 || particle.y > height) particle.vy *= -1;
-    }
-    draw(ctx, particle, width, height) {
-        ctx.beginPath();
-        ctx.arc(particle.x, particle.y, particle.size * 0.5, 0, Math.PI * 2);
-        ctx.fill();
-    }
-}
+// ============================================================================
+// Registry
+// ============================================================================
 
 const THEMES = {
-    'default': new DefaultTheme(),
+    'particles': new DefaultTheme(),
+    'default': new DefaultTheme(),   // alias for old URLs
     'fireworks': new FireworksTheme(),
     'tronCity': new TronCityTheme(),
     'tronCircuit': new TronCircuitTheme(),
@@ -506,13 +1367,10 @@ const THEMES = {
     'tunnel': new TunnelTheme(),
     'matrix': new MatrixTheme(),
     'bubbles': new BubblesTheme(),
+    'orbs': new OrbsTheme(),
     'confetti': new ConfettiTheme(),
     'snow': new SnowTheme(),
     'beach': new BeachTheme(),
     'shapes': new ShapesTheme(),
     'birds': new BirdsTheme(),
-    'deathstar': new DeathstarTheme(),
-    'tempest': new TempestTheme(),
-    'lightsaber': new LightsaberTheme(),
-    'stars': new StarsTheme()
 };

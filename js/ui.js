@@ -5,7 +5,7 @@ class AppState {
         this.color = '#ffffff';
         this.accentColor = '#ff0000';
         this.bgColor = '#000000';
-        this.theme = 'default';
+        this.theme = 'particles';
         this.hideMenu = false;
     }
 
@@ -89,7 +89,7 @@ class UIHandler {
 
         bind('speedSlider', 'input', () => {
             updateAndSync('speed');
-            document.getElementById('speedValue').textContent = this.state.speed;
+            document.getElementById('speedValue').textContent = Math.round(this.state.speed * 10) / 10;
         });
 
         bind('colorPicker', 'input', () => {
@@ -123,15 +123,17 @@ class UIHandler {
         });
 
         bind('hideMenuBtn', 'click', () => {
-            document.getElementById('controls').style.display = 'none';
-            document.getElementById('audioControls').style.display = 'none';
-            document.getElementById('showMenuBtn').style.display = 'block';
+            const controls = document.getElementById('controls');
+            const showMenuBtn = document.getElementById('showMenuBtn');
+            if (controls) controls.style.display = 'none';
+            if (showMenuBtn) showMenuBtn.style.display = 'block';
         });
 
         bind('showMenuBtn', 'click', () => {
-            document.getElementById('controls').style.display = 'block';
-            document.getElementById('audioControls').style.display = 'none';
-            document.getElementById('showMenuBtn').style.display = 'none';
+            const controls = document.getElementById('controls');
+            const showMenuBtn = document.getElementById('showMenuBtn');
+            if (controls) controls.style.display = 'block';
+            if (showMenuBtn) showMenuBtn.style.display = 'none';
         });
 
         bind('obsHelpBtn', 'click', () => {
@@ -242,9 +244,9 @@ class UIHandler {
         countSlider.value = Math.floor(Math.random() * (max - min + 1)) + min;
         document.getElementById('countValue').textContent = countSlider.value;
 
-        const sMin = parseInt(speedSlider.min);
-        const sMax = parseInt(speedSlider.max);
-        speedSlider.value = Math.floor(Math.random() * (sMax - sMin + 1)) + sMin;
+        const sMin = 0.5;
+        const sMax = 5;
+        speedSlider.value = Math.round((sMin + Math.random() * (sMax - sMin)) * 10) / 10;
         document.getElementById('speedValue').textContent = speedSlider.value;
 
         this.state.updateFromDOM();
