@@ -1456,14 +1456,35 @@ const GULL_POLY = [
 
 class BirdsTheme extends Theme {
     update(particle, audioBoost, width, height, speedValue) {
-        // Organic flight: heading with a soft drift and a gentle rise-and-fall
-        // that syncs with the wing flap — no banking roll (that read as a
-        // worm wiggling).
-        const flap = Math.sin(Date.now() * 0.015 + particle.z);
-        particle.angle += particle.rotationSpeed * 0.02 * audioBoost;
-        const drift = Math.sin(Date.now() * 0.001 + particle.x * 0.01) * 0.5;
+        const time = Date.now() * 0.001;
+        const flap = Math.sin(time * 2.1 + particle.z * 6);
+
+        // per-bird flight state: smooth steering + banking
+        if (!particle.fly) {
+            particle.fly = {
+                phase: Math.random() * Math.PI * 2,
+                turn: 0,
+                tilt: 0
+            };
+        }
+        const f = particle.fly;
+
+        // slowly wandering steering target unique to each bird
+        const steer = Math.sin(time * 0.22 + f.phase) + 0.7 * Math.sin(time * 0.11 + f.phase * 1.9);
+        const targetTurn = steer * 0.02;
+        f.turn += (targetTurn - f.turn) * 0.02 * audioBoost;
+
+        // the bank (roll) matches how hard it is turning
+        const targetTilt = Math.max(-0.45, Math.min(0.45, f.turn * 30));
+        f.tilt += (targetTilt - f.tilt) * 0.05 * audioBoost;
+
+        // heading follows the steering turn (a bird turns by flapping its
+        // wings asymmetrically), with a subtle pulse synced to the wingbeat
+        particle.angle += (f.turn + flap * 0.006) * audioBoost;
+
+        const drift = Math.sin(time * 0.5 + particle.x * 0.01) * 0.4;
         particle.x += (Math.cos(particle.angle) * 2 + drift) * audioBoost;
-        particle.y += (Math.sin(particle.angle) * 1.2 + flap * 0.35) * audioBoost;
+        particle.y += (Math.sin(particle.angle) * 2 + flap * 0.5) * audioBoost;
 
         if (particle.x < -100) particle.x = width + 100;
         if (particle.x > width + 100) particle.x = -100;
@@ -1472,19 +1493,30 @@ class BirdsTheme extends Theme {
     }
     draw(ctx, particle, width, height) {
         const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
-        const halfSpan = 17 * s;              // wingspan ≈ [-halfSpan, +halfSpan]
-        const lift = Math.sin(Date.now() * 0.014 + particle.z) * s * 1.2;
+        const time = Date.now() * 0.001;
+        const flap = Math.sin(time * 2.1 + particle.z * 6);
+        const f = particle.fly || { tilt: 0, turn: 0 };
+        const halfSpan = 16 * s;              // wingspan ≈ [-halfSpan, +halfSpan]
+
+        // expressive flap: wingtips sweep a lot, and the amplitude swells at
+        // the top and bottom of each beat
+        const lift = flap * s * (2.6 + 2.0 * flap * flap);
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
-        ctx.rotate(particle.angle);
+        // roll into the turn — banking matches the steering
+        ctx.rotate(particle.angle + f.tilt);
+
+        // wings beat asymmetrically while banking: inside wing dips, outside
+        // wing rises, so the flapping visibly steers the bird
+        const turnDip = f.tilt * s * 3;
 
         ctx.fillStyle = particle.color;
         ctx.beginPath();
         GULL_POLY.forEach((p, i) => {
             const bx = p.x * halfSpan;
-            // wingtips flap opposite each other around the banking pose
-            const by = p.y * halfSpan - (p.wing * lift);
+            let by = p.y * halfSpan - (p.wing * lift);
+            if (p.wing !== 0) by += p.wing * turnDip;
             if (i === 0) ctx.moveTo(bx, by);
             else ctx.lineTo(bx, by);
         });
