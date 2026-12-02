@@ -1437,38 +1437,119 @@ class ShapesTheme extends Theme {
 // ============================================================================
 
 class BirdsTheme extends Theme {
-    // Side-profile cartoon birds streaming across the screen: a rounded body
-    // with a head/beak and ONE big wing that beats up and down above the body,
-    // so the flapping is unmistakable. Altitude glides gently and bobs in sync
-    // with the wingbeat.
+    // Flappy-style hovering birds: each bird flutters at its own altitude while
+    // neon pipes scroll past. A bird that hits a pipe tumbles, plummets, bursts
+    // into debris, then respawns with a moment of invulnerability.
+    constructor() {
+        super();
+        this.obstacles = [];      // {x, gapT, gapB} in px
+        this.pipeColor = '#5ee0a0';
+    }
+
     update(particle, audioBoost, width, height, speedValue) {
         const time = Date.now() * 0.001;
-        // fast, urgent hovering flap (flappy-bird style)
         const flap = Math.sin(time * 5.5 + particle.z * 6);
+        const s = 0.8 + particle.size * 0.3;
 
-        if (particle.baseY === undefined) particle.baseY = Math.random() * height;
+        if (!particle.fly) {
+            particle.fly = {
+                mode: 'hover',
+                baseY: Math.random() * height,
+                grace: 40,
+                crashT: 0,
+                vy: 0,
+                rot: 0,
+                spin: 0,
+                burst: []
+            };
+        }
+        const f = particle.fly;
+        this.pipeColor = particle.color; // keep pipes in the theme palette
 
-        // hover in place: strong rise-and-fall locked to the wingbeat, with a
-        // gentle altitude glide and only a very slow lateral drift
-        const bob = 7 * (0.7 + particle.size * 0.2);
-        particle.y = particle.baseY + Math.sin(time * 0.4 + particle.z * 2.7) * 12 + flap * bob;
-        particle.x += 0.5 * Math.max(speedValue, 0.1) * audioBoost;
+        if (f.mode === 'hover') {
+            // flappy hover: fast flutter around its own altitude
+            const driftPhase = Math.sin(time * 0.4 + particle.z * 2.7) * 12;
+            particle.y = f.baseY + driftPhase + flap * (7 * (0.7 + particle.size * 0.2));
+            particle.x += 0.5 * Math.max(speedValue, 0.1) * audioBoost;
+            if (particle.x > width + 40) particle.x = -40;
 
-        if (particle.x > width + 40) {
-            particle.x = -40;
-            particle.baseY = Math.random() * height * 0.9 + height * 0.05;
+            if (f.grace > 0) f.grace--;
+
+            if (f.grace <= 0 && this.hitsPipe(particle.x, particle.y, s)) {
+                this.crash(particle);
+            }
+        } else if (f.mode === 'crash') {
+            // tumbling fall + debris
+            f.crashT++;
+            f.vy += 0.16 * audioBoost;
+            particle.y += f.vy * audioBoost;
+            particle.x += 0.3 * audioBoost;
+            f.rot += f.spin * audioBoost;
+
+            for (const b of f.burst) {
+                b.x += b.vx;
+                b.y += b.vy;
+                b.vy += 0.08;
+                b.life -= 0.03;
+            }
+
+            if (f.crashT > 75) {
+                // respawn as a fresh hovering bird, briefly invulnerable
+                f.mode = 'hover';
+                f.grace = 40;
+                f.baseY = Math.random() * height * 0.9 + height * 0.05;
+                f.burst = [];
+                particle.y = f.baseY;
+            }
         }
     }
+
+    hitsPipe(bx, by, s) {
+        const hw = 7 * s, hh = 5 * s;
+        const pipeW = 46;
+        for (const p of this.obstacles) {
+            if (bx + hw > p.x && bx - hw < p.x + pipeW) {
+                // inside the top pipe (above the gap) or the bottom pipe
+                if (by - hh < p.gapT) return true;
+                if (by + hh > p.gapB) return true;
+            }
+        }
+        return false;
+    }
+
+    crash(particle) {
+        const f = particle.fly;
+        f.mode = 'crash';
+        f.crashT = 0;
+        f.vy = -1.2;                  // pop up briefly, then plummet
+        f.spin = (Math.random() * 2 - 1) * 0.14;
+        f.burst = [];
+        const s = 0.8 + particle.size * 0.3;
+        const n = 12 + Math.floor(Math.random() * 6);
+        for (let i = 0; i < n; i++) {
+            const a = Math.random() * Math.PI * 2;
+            const spd = 1.5 + Math.random() * 3.5;
+            f.burst.push({
+                x: particle.x, y: particle.y,
+                vx: Math.cos(a) * spd, vy: Math.sin(a) * spd,
+                life: 1,
+                size: Math.random() * 2.2 + 0.8,
+                color: Math.random() < 0.4 ? '#ffffff' : particle.color
+            });
+        }
+    }
+
     draw(ctx, particle, width, height) {
-        const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
+        const s = 0.8 + particle.size * 0.3;
         const time = Date.now() * 0.001;
+        const f = particle.fly || { mode: 'hover', grace: 0, rot: 0 };
         const flap = Math.sin(time * 5.5 + particle.z * 6);
         const color = particle.color;
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
-        // pitch like flappy bird: nose up while rising, nose down while falling
-        ctx.rotate(flap * 0.13);
+        // pitch: up while rising, down while falling; spin while tumbling
+        ctx.rotate(f.mode === 'crash' ? f.rot : flap * 0.13);
 
         // --- tail feathers ---
         ctx.fillStyle = color;
@@ -1503,21 +1584,82 @@ class BirdsTheme extends Theme {
         ctx.arc(9.6 * s, -1.9 * s, 0.8 * s, 0, Math.PI * 2);
         ctx.fill();
 
-        // --- the big wing, beating around its shoulder ---
-        // The pivot rides up/down with the beat while the wing sweeps between
-        // swept-back-up and forward-level, so the flap reads clearly.
-        ctx.fillStyle = color;
-        ctx.save();
-        ctx.translate(-0.5 * s, -2.8 * s - flap * 1.6 * s);
-        ctx.rotate(-0.15 + flap * 1.1);
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.quadraticCurveTo(3 * s, -5 * s, 0, -11 * s);   // leading edge to tip
-        ctx.quadraticCurveTo(-3.6 * s, -5 * s, 0, 0);       // trailing edge back
-        ctx.fill();
+        // --- the big wing only flaps while alive ---
+        if (f.mode !== 'crash') {
+            ctx.fillStyle = color;
+            ctx.save();
+            ctx.translate(-0.5 * s, -2.8 * s - flap * 1.6 * s);
+            ctx.rotate(-0.15 + flap * 1.1);
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.quadraticCurveTo(3 * s, -5 * s, 0, -11 * s);   // leading edge to tip
+            ctx.quadraticCurveTo(-3.6 * s, -5 * s, 0, 0);       // trailing edge back
+            ctx.fill();
+            ctx.restore();
+        }
         ctx.restore();
 
-        ctx.restore();
+        // --- explosion debris (additive glow) ---
+        if (f.mode === 'crash' && f.burst.length) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            for (const b of f.burst) {
+                if (b.life <= 0) continue;
+                ctx.globalAlpha = Math.max(0, Math.min(1, b.life));
+                ctx.fillStyle = b.color;
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, Math.max(0.3, b.size * b.life), 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.restore();
+            ctx.globalAlpha = 1;
+        }
+    }
+
+    drawBackground(ctx, width, height, bgColor) {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, width, height);
+
+        // --- scroll, clean up & spawn the flappy pipes (once per frame) ---
+        const PIPE_W = 46;
+        const SPEED = 2.3;
+        const spacing = Math.max(360, width * 0.42);
+        const last = this.obstacles[this.obstacles.length - 1];
+
+        for (const p of this.obstacles) p.x -= SPEED;
+        this.obstacles = this.obstacles.filter(p => p.x + PIPE_W > -60);
+
+        // spawn a new pair once the last one scrolls past the right edge
+        if (!last || last.x < width - 40) {
+            const gapC = 0.2 + Math.random() * 0.6;                // center (fraction)
+            const gapH = height * (0.26 + Math.random() * 0.08);
+            const cy = gapC * height;
+            this.obstacles.push({
+                x: last ? last.x + spacing : width + 60,
+                gapT: cy - gapH / 2,
+                gapB: cy + gapH / 2
+            });
+        }
+
+        // --- draw pipes ---
+        const color = this.pipeColor;
+        for (const p of this.obstacles) {
+            this.drawPipe(ctx, p.x, 0, PIPE_W, p.gapT, color, false);             // top
+            this.drawPipe(ctx, p.x, p.gapB, PIPE_W, height - p.gapB, color, true); // bottom
+        }
+    }
+
+    // one pipe column + a wider mouth (lip) at the gap edge
+    drawPipe(ctx, x, y, w, h, color, lipAtTop) {
+        if (h <= 0) return;
+        ctx.fillStyle = withAlpha(color, 0.85);
+        ctx.fillRect(x, y, w, h);
+        ctx.fillStyle = withAlpha('#000000', 0.18);
+        ctx.fillRect(x + w - 8, y, 8, h);   // darker spine for a 3D feel
+        const lipH = 14;
+        const lipY = lipAtTop ? y : y + h - lipH;
+        ctx.fillStyle = color;
+        ctx.fillRect(x - 4, lipY, w + 8, lipH);
     }
 }
 

@@ -87,7 +87,7 @@ globalThis.__THEMES = THEMES;
 globalThis.__appState = appState;
 globalThis.__init = init;
 globalThis.__animate = animate;
-globalThis.__particles = particles;
+globalThis.__particles = () => particles;
 `;
 
 vm.runInContext(src, sandbox, { filename: 'app.js' });
@@ -107,7 +107,7 @@ for (const key of keys) {
         // Force fireworks through the explosion/launch paths for branch coverage
         if (key === 'fireworks') {
             const shells = ['peony', 'ring', 'willow', 'crackle', 'double'];
-            sandbox.__particles.forEach((pp, i) => {
+            sandbox.__particles().forEach((pp, i) => {
                 pp.fw = {
                     stage: i % 2 === 0 ? 'exploding' : 'ascending',
                     shellType: shells[i % shells.length],
@@ -122,7 +122,7 @@ for (const key of keys) {
 
         for (let f = 0; f < 5; f++) sandbox.__animate();
         // guard against NaN coordinates poisoning particles (e.g. unset fields)
-        for (const p of sandbox.__particles) {
+        for (const p of sandbox.__particles()) {
             for (const v of [p.x, p.y, p.z, p.vx, p.vy]) {
                 if (typeof v !== 'number' || !isFinite(v)) throw new Error(`non-finite value ${v}`);
             }
@@ -132,6 +132,29 @@ for (const key of keys) {
         failures++;
         console.error(`  FAIL ${key}: ${e.message}`);
     }
+}
+
+// Force a bird through the flappy obstacle crash -> respawn cycle
+try {
+    sandbox.__appState.theme = 'birds';
+    sandbox.__init();
+    const b = sandbox.__particles()[0];
+    b.x = 60; b.y = 50; b.size = 2;
+    b.fly = { mode: 'hover', baseY: 50, grace: 0, crashT: 0, vy: 0, rot: 0, spin: 0.1, burst: [] };
+    sandbox.__THEMES['birds'].obstacles = [{ x: 40, gapT: 200, gapB: 1e9 }]; // top pipe covers the bird
+    let sawCrash = false, respawned = false;
+    for (let f = 0; f < 400 && !respawned; f++) {
+        sandbox.__animate();
+        if (b.fly.mode === 'crash') sawCrash = true;
+        if (sawCrash && b.fly.mode === 'hover' && b.fly.crashT > 70 && b.fly.burst.length === 0) respawned = true;
+    }
+    if (!sawCrash) throw new Error('bird never crashed into the pipe');
+    if (!respawned) throw new Error('bird never respawned');
+    for (const v of [b.x, b.y]) if (typeof v !== 'number' || !isFinite(v)) throw new Error(`non-finite bird ${v}`);
+    console.log('  OK  birds crash/respawn cycle');
+} catch (e) {
+    failures++;
+    console.error(`  FAIL birds crash/respawn: ${e.message}`);
 }
 
 // Exercise the unknown-theme fallback path
@@ -151,7 +174,7 @@ for (const key of ['tronCity', 'tronCircuit', 'warp', 'tunnel']) {
     try {
         sandbox.__appState.theme = key;
         sandbox.__init();
-        sandbox.__particles.forEach(p => { p.z = 0.01; });
+        sandbox.__particles().forEach(p => { p.z = 0.01; });
         for (let f = 0; f < 3; f++) sandbox.__animate();
         console.log(`  OK  ${key} near-camera stress`);
     } catch (e) {
