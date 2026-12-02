@@ -1637,8 +1637,71 @@ class BirdsTheme extends Theme {
     }
 
     drawBackground(ctx, width, height, bgColor) {
-        ctx.fillStyle = bgColor;
+        const t = Date.now() * 0.001;
+
+        // --- dusk sky: deep blue up top, warm glow near the horizon ---
+        const sky = ctx.createLinearGradient(0, 0, 0, height);
+        sky.addColorStop(0, '#0e2a52');
+        sky.addColorStop(0.45, '#2e6caa');
+        sky.addColorStop(0.72, '#7fb6d8');
+        sky.addColorStop(0.88, '#ffd9a0');
+        sky.addColorStop(1, '#ffe6bd');
+        ctx.fillStyle = sky;
         ctx.fillRect(0, 0, width, height);
+
+        // --- soft sun glow low in the sky ---
+        const sunX = width * 0.7;
+        const sunY = height * 0.55;
+        const sun = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, height * 0.3);
+        sun.addColorStop(0, 'rgba(255, 236, 180, 0.55)');
+        sun.addColorStop(0.5, 'rgba(255, 200, 130, 0.18)');
+        sun.addColorStop(1, 'rgba(255, 200, 130, 0)');
+        ctx.fillStyle = sun;
+        ctx.fillRect(sunX - height * 0.3, sunY - height * 0.3, height * 0.6, height * 0.6);
+
+        // --- parallax clouds drifting at different depths ---
+        if (!this.clouds) this.clouds = [];
+        while (this.clouds.length < 4) {
+            this.clouds.push({ x: Math.random() * width, y: 0.08 + Math.random() * 0.32, w: 90 + Math.random() * 140, speed: 0.25 + Math.random() * 0.35 });
+        }
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+        for (const c of this.clouds) {
+            c.x += c.speed;
+            if (c.x - c.w > width) { c.x = -c.w * 2; c.y = 0.08 + Math.random() * 0.32; }
+            const cy = c.y * height;
+            ctx.beginPath();
+            ctx.ellipse(c.x, cy, c.w * 0.55, c.w * 0.16, 0, 0, Math.PI * 2);
+            ctx.ellipse(c.x - c.w * 0.3, cy + c.w * 0.05, c.w * 0.3, c.w * 0.12, 0, 0, Math.PI * 2);
+            ctx.ellipse(c.x + c.w * 0.28, cy + c.w * 0.03, c.w * 0.32, c.w * 0.13, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // --- rolling hills grounding the scene ---
+        const hillGrad = ctx.createLinearGradient(0, height * 0.7, 0, height);
+        hillGrad.addColorStop(0, '#5fae63');
+        hillGrad.addColorStop(1, '#2c5f3a');
+        ctx.fillStyle = hillGrad;
+        ctx.beginPath();
+        ctx.moveTo(0, height);
+        for (let x = 0; x <= width; x += 32) {
+            const y = height * 0.9 - Math.sin(x * 0.006 + t * 0.05) * 14 - Math.sin(x * 0.013 - t * 0.03) * 8;
+            ctx.lineTo(x, y);
+        }
+        ctx.lineTo(width, height);
+        ctx.closePath();
+        ctx.fill();
+
+        // farther, darker hill behind it
+        ctx.fillStyle = 'rgba(30, 80, 50, 0.35)';
+        ctx.beginPath();
+        ctx.moveTo(0, height);
+        for (let x = 0; x <= width; x += 32) {
+            const y = height * 0.96 - Math.sin(x * 0.004 + t * 0.06) * 10;
+            ctx.lineTo(x, y);
+        }
+        ctx.lineTo(width, height);
+        ctx.closePath();
+        ctx.fill();
 
         // --- scroll, clean up & spawn the flappy pipes (once per frame) ---
         const PIPE_W = 46;
