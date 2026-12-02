@@ -1684,6 +1684,141 @@ class BirdsTheme extends Theme {
 }
 
 // ============================================================================
+// Aurora — soft gradient curtains and stars drifting over a dark sky
+// ============================================================================
+
+class AuroraTheme extends Theme {
+    constructor() {
+        super();
+        this.colors = [];   // up to 3 palette colors collected from particles
+    }
+    update(particle) {
+        // background-only theme: particles just feed us the palette
+        const c = particle.color;
+        if (this.colors.length < 3 && !this.colors.includes(c)) this.colors.push(c);
+    }
+    draw() { /* nothing per-particle */ }
+
+    drawBackground(ctx, width, height, bgColor) {
+        const t = Date.now() * 0.001;
+
+        // very dark, cool-tinted base
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, width, height);
+        ctx.fillStyle = 'rgba(5, 7, 15, 0.5)';
+        ctx.fillRect(0, 0, width, height);
+
+        // faint twinkling stars
+        const stars = Math.min(90, Math.floor((width * height) / 30000));
+        for (let i = 0; i < stars; i++) {
+            const x = prand(i * 1.7 + 3.1) * width;
+            const y = prand(i * 3.1 + 71.2) * height * 0.85;
+            const tw = 0.3 + 0.7 * Math.abs(Math.sin(t * 1.2 + i * 1.9));
+            ctx.fillStyle = `rgba(255, 255, 255, ${0.25 + tw * 0.5})`;
+            ctx.fillRect(x, y, 1.5, 1.5);
+        }
+
+        // aurora curtains hanging from the top, subtly pulsing
+        const palette = this.colors.length >= 3 ? this.colors : ['#38f9d7', '#7c5cff', '#ff5cb8'];
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let r = 0; r < 3; r++) {
+            const phase = r * 2.1;
+            const amp = height * (0.08 + r * 0.02);
+            const baseY = height * (0.28 + r * 0.10);
+            const freq = 0.0038 + r * 0.0013;
+            const bottom = (x) => baseY
+                + amp * Math.sin(x * freq + t * 0.6 + phase)
+                + amp * 0.4 * Math.sin(x * freq * 3.1 - t * 0.35 + phase);
+
+            const grad = ctx.createLinearGradient(0, 0, 0, height * 0.6);
+            grad.addColorStop(0, withAlpha(palette[r], 0));
+            grad.addColorStop(0.6, withAlpha(palette[r], 0.10));
+            grad.addColorStop(1, withAlpha(palette[r], 0.19 + 0.07 * Math.sin(t * 0.8 + phase * 3)));
+            ctx.fillStyle = grad;
+
+            ctx.beginPath();
+            ctx.moveTo(0, 0);
+            ctx.lineTo(0, bottom(0));
+            for (let x = 24; x <= width; x += 24) ctx.lineTo(x, bottom(x));
+            ctx.lineTo(width, 0);
+            ctx.closePath();
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+}
+
+// ============================================================================
+// Bokeh — soft defocused discs of light drifting and breathing
+// ============================================================================
+
+class BokehTheme extends Theme {
+    update(particle, audioBoost, width, height, speedValue) {
+        const t = Date.now() * 0.001;
+        particle.x += particle.vx * 0.12 + Math.sin(t * 0.3 + particle.z) * 0.25 * audioBoost;
+        particle.y += particle.vy * 0.1 + Math.cos(t * 0.24 + particle.z * 1.7) * 0.2 * audioBoost;
+
+        const m = 140;
+        if (particle.x < -m) particle.x = width + m;
+        if (particle.x > width + m) particle.x = -m;
+        if (particle.y < -m) particle.y = height + m;
+        if (particle.y > height + m) particle.y = -m;
+    }
+    draw(ctx, particle, width, height) {
+        const t = Date.now() * 0.001;
+        const pulse = 1 + Math.sin(t * 0.45 + particle.z * 6) * 0.08;
+        const r = (8 + particle.size * 10) * pulse;   // discs breathe slowly
+        const x = particle.x, y = particle.y;
+        const color = particle.color;
+
+        ctx.save();
+        // mostly round, some hexagonal (aperture-blade) bokeh
+        ctx.beginPath();
+        if (particle.shapeType % 2 === 1) {
+            for (let i = 0; i < 6; i++) {
+                const a = (i * Math.PI) / 3;
+                const px = x + r * Math.cos(a), py = y + r * Math.sin(a);
+                if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+            }
+            ctx.closePath();
+        } else {
+            ctx.arc(x, y, r, 0, Math.PI * 2);
+        }
+
+        // soft defocused fill: bright core fading to invisible edge
+        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+        g.addColorStop(0, withAlpha(color, 0.14));
+        g.addColorStop(0.7, withAlpha(color, 0.06));
+        g.addColorStop(1, withAlpha(color, 0));
+        ctx.fillStyle = g;
+        ctx.fill();
+
+        // occasional bright catch-light
+        if (particle.isAccent) {
+            ctx.fillStyle = withAlpha('#ffffff', 0.5);
+            ctx.beginPath();
+            ctx.arc(x - r * 0.3, y - r * 0.3, Math.max(1, r * 0.14), 0, Math.PI * 2);
+            ctx.fill();
+        }
+        ctx.restore();
+    }
+    drawBackground(ctx, width, height, bgColor) {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, width, height);
+        // deep vignette so the soft discs pop off the dark
+        const g = ctx.createRadialGradient(
+            width / 2, height / 2, Math.min(width, height) * 0.3,
+            width / 2, height / 2, Math.max(width, height) * 0.72
+        );
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, 'rgba(0,0,0,0.4)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, width, height);
+    }
+}
+
+// ============================================================================
 // Registry
 // ============================================================================
 
@@ -1704,4 +1839,6 @@ const THEMES = {
     'beach': new BeachTheme(),
     'shapes': new ShapesTheme(),
     'birds': new BirdsTheme(),
+    'bokeh': new BokehTheme(),
+    'aurora': new AuroraTheme(),
 };
