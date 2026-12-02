@@ -1442,8 +1442,8 @@ class BirdsTheme extends Theme {
     // into debris, then respawns with a moment of invulnerability.
     constructor() {
         super();
-        this.obstacles = [];      // {x, gapT, gapB} in px
-        this.pipeColor = '#5ee0a0';
+        this.obstacles = [];        // {x, gapT, gapB} in px
+        this.pipeColor = '#41ad5c'; // classic flappy-green pipes (fixed, not palette)
     }
 
     update(particle, audioBoost, width, height, speedValue) {
@@ -1465,7 +1465,6 @@ class BirdsTheme extends Theme {
             };
         }
         const f = particle.fly;
-        this.pipeColor = particle.color; // keep pipes in the theme palette
 
         if (f.mode === 'hover') {
             // flappy hover: fast flutter around its own altitude
