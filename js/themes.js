@@ -1881,6 +1881,255 @@ class BokehTheme extends Theme {
 }
 
 // ============================================================================
+// Temple Run — endless-runner corridor; floor rows & walls stream toward the
+// camera, coins fly past (the particles), and a runner silhouette sprints
+// ahead, occasionally hopping gaps or switching lanes.
+// ============================================================================
+
+const TR_EYE = 4;    // nearest z (camera plane)
+const TR_FAR = 34;   // furthest z
+const TR_DR = 1.6;   // depth of one floor row
+
+class TempleRunTheme extends Theme {
+    constructor() {
+        super();
+        this.dist = 0;
+        this.speed = 0.30;
+        this.rows = [];
+        for (let i = 0; i < 12; i++) {
+            this.rows.push({ z: TR_EYE + i * TR_DR, parity: i % 2, gap: false });
+        }
+        this.runner = { lane: 1, targetLane: 1, jump: -1, step: 0 };
+    }
+
+    // coins: stream toward the camera, weave slightly between lanes
+    update(particle, audioBoost, width, height, speedValue) {
+        if (particle.lane === undefined) {
+            particle.lane = Math.floor(Math.random() * 3);
+            particle.z = TR_EYE + Math.random() * (TR_FAR - TR_EYE);
+        }
+        particle.z -= this.speed * audioBoost;
+        if (particle.z < 2) {
+            particle.z = TR_FAR + Math.random() * 6;
+            particle.lane = Math.floor(Math.random() * 3);
+        }
+
+        // difficulty creep, capped, with a gentle breathe
+        const goal = Math.min(0.32 + Date.now() * 0.0000008, 0.5);
+        this.speed += (goal - this.speed) * 0.01 * audioBoost;
+        void speedValue;
+    }
+
+    _scale(z) { return TR_EYE / Math.max(z, 1.01); }
+    _floorY(z, h) { return h * 0.42 + h * 0.58 * this._scale(z); }
+    _roadHalf(z, h) { return h * 0.32 * this._scale(z); }
+
+    draw(ctx, particle, width, height) {
+        const z = particle.z;
+        if (z < 2.6 || z > TR_FAR + 6) return;
+
+        const sc = this._scale(z);
+        const sx = width / 2 + (particle.lane - 1) * height * 0.22 * sc;
+        const sy = this._floorY(z, height) - height * 0.10 * sc;
+        const r = Math.max(2.5, 9 * sc);
+        if (sx - r > width || sx + r < 0) return;
+
+        // spinning golden coin (palette color)
+        ctx.save();
+        ctx.translate(sx, sy);
+        const spin = Math.sin(Date.now() * 0.004 + particle.z);
+        ctx.scale(Math.max(0.25, Math.abs(spin)), 1);
+        ctx.fillStyle = withAlpha(particle.color, 0.9);
+        ctx.beginPath();
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+        ctx.beginPath();
+        ctx.arc(-r * 0.3, -r * 0.3, r * 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+    }
+
+    drawBackground(ctx, width, height, bgColor) {
+        const H = height, W = width, t = Date.now() * 0.001;
+        const horizonY = H * 0.42;
+        const EYE = TR_EYE;
+        this.dist += this.speed;
+
+        // --- sky ---
+        const sky = ctx.createLinearGradient(0, 0, 0, horizonY + 2);
+        sky.addColorStop(0, '#07050e');
+        sky.addColorStop(0.8, '#1c1020');
+        sky.addColorStop(1, '#3a2018');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, W, horizonY + 2);
+
+        // --- warm exit light pool at the vanishing point ---
+        const exitR = Math.min(W, H) * 0.30;
+        const exit = ctx.createRadialGradient(W / 2, horizonY, 0, W / 2, horizonY, exitR);
+        exit.addColorStop(0, 'rgba(255, 214, 150, 0.55)');
+        exit.addColorStop(0.45, 'rgba(255, 160, 90, 0.18)');
+        exit.addColorStop(1, 'rgba(255, 160, 90, 0)');
+        ctx.fillStyle = exit;
+        ctx.fillRect(W / 2 - exitR, horizonY - exitR, exitR * 2, exitR * 2);
+
+        // --- side walls (planes converging to the vanishing point) ---
+        const rNear = this._roadHalf(EYE, H), rFar = this._roadHalf(TR_FAR, H);
+        const wallGrad = ctx.createLinearGradient(W / 2, 0, 0, 0);
+        wallGrad.addColorStop(0, '#241a12');
+        wallGrad.addColorStop(1, '#4a3220');
+        ctx.fillStyle = wallGrad;
+        // left wall
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, H);
+        ctx.lineTo(W / 2 - rNear, H);
+        ctx.lineTo(W / 2 - rFar, horizonY);
+        ctx.closePath();
+        ctx.fill();
+        // right wall
+        ctx.beginPath();
+        ctx.moveTo(W, 0);
+        ctx.lineTo(W, H);
+        ctx.lineTo(W / 2 + rNear, H);
+        ctx.lineTo(W / 2 + rFar, horizonY);
+        ctx.closePath();
+        ctx.fill();
+
+        // floor base (dark dirt)
+        ctx.fillStyle = '#241b12';
+        ctx.fillRect(0, horizonY, W, H - horizonY);
+
+        // --- floor rows (far -> near) ---
+        const sorted = this.rows.slice().sort((a, b) => b.z - a.z);
+        for (const row of sorted) {
+            // recycle rows that have passed the camera
+            if (row.z < EYE - 0.4) {
+                const maxZ = this.rows.reduce((m, o) => Math.max(m, o.z), 0);
+                row.z = maxZ + TR_DR;
+                row.gap = Math.random() < 0.07;
+                row.parity = (Math.floor(this.dist / TR_DR) + 1) % 2;
+            }
+            const zN = row.z, zF = row.z + TR_DR;
+            const yN = this._floorY(zN, H), yF = this._floorY(zF, H);
+            const lN = this._roadHalf(zN, H), lF = this._roadHalf(zF, H);
+
+            if (row.gap) {
+                // a pit: dark hole with an ember lip
+                ctx.fillStyle = '#0b0705';
+                ctx.beginPath();
+                ctx.moveTo(W / 2 - lN, yN);
+                ctx.lineTo(W / 2 + lN, yN);
+                ctx.lineTo(W / 2 + lF, yF);
+                ctx.lineTo(W / 2 - lF, yF);
+                ctx.closePath();
+                ctx.fill();
+                ctx.strokeStyle = 'rgba(255, 90, 60, 0.45)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(W / 2 - lN, yN);
+                ctx.lineTo(W / 2 + lN, yN);
+                ctx.stroke();
+            } else {
+                const shade = row.parity ? '#4a3a2b' : '#3a2c20';
+                ctx.fillStyle = shade;
+                ctx.beginPath();
+                ctx.moveTo(W / 2 - lN, yN);
+                ctx.lineTo(W / 2 + lN, yN);
+                ctx.lineTo(W / 2 + lF, yF);
+                ctx.lineTo(W / 2 - lF, yF);
+                ctx.closePath();
+                ctx.fill();
+                // joint lip on the near edge
+                ctx.fillStyle = 'rgba(255, 220, 170, 0.10)';
+                const ly = yN + (yF - yN) * 0.14;
+                ctx.beginPath();
+                ctx.moveTo(W / 2 - lN, yN);
+                ctx.lineTo(W / 2 + lN, yN);
+                ctx.lineTo(W / 2 + lN * 0.9, ly);
+                ctx.lineTo(W / 2 - lN * 0.9, ly);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        // --- lane divider grooves ---
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.25)';
+        ctx.lineWidth = 2;
+        for (const d of [-0.33, 0.33]) {
+            ctx.beginPath();
+            ctx.moveTo(W / 2 + d * this._roadHalf(EYE, H), H);
+            ctx.lineTo(W / 2 + d * this._roadHalf(TR_FAR, H), horizonY);
+            ctx.stroke();
+        }
+
+        // --- torches on the walls (additive, flickering) ---
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        for (let i = 0; i < 4; i++) {
+            const zz = 2 + ((this.dist * 0.35 + i * 7.3) % 11);
+            const fl = 0.75 + 0.25 * Math.sin(t * 9 + i * 2.4);
+            const grad = ctx.createRadialGradient(0, 0, 0, 0, 0, 16 * this._scale(zz) + 3);
+            grad.addColorStop(0, `rgba(255, 200, 120, ${0.9 * fl})`);
+            grad.addColorStop(1, 'rgba(255, 150, 70, 0)');
+            const ty = this._floorY(zz, H) - H * 0.12 * this._scale(zz);
+            for (const side of [-1, 1]) {
+                const tx = W / 2 + side * (this._roadHalf(zz, H) - 6);
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.arc(tx, ty, 16 * this._scale(zz) + 3, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        ctx.restore();
+
+        // --- runner silhouette ---
+        const rn = this.runner;
+        rn.step++;
+        if (rn.step % 70 === 0 && Math.random() < 0.5) rn.targetLane = Math.floor(Math.random() * 3);
+        if (rn.jump < 0 && Math.random() < 0.004) rn.jump = 0;
+        if (rn.jump >= 0) { rn.jump++; if (rn.jump > 46) rn.jump = -1; }
+        rn.lane += (rn.targetLane - rn.lane) * 0.08;
+
+        const rx = W / 2 + (rn.lane - 1) * H * 0.22 + Math.sin(this.dist * 0.45) * 4;
+        const jump = rn.jump > 0 ? -Math.sin(Math.PI * Math.min(rn.jump, 46) / 46) * H * 0.16 : 0;
+        const footY = H - H * 0.12 + jump;
+
+        ctx.strokeStyle = 'rgba(12, 9, 7, 0.95)';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        // legs
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(rx - 2, footY);
+        ctx.lineTo(rx - 4, footY - 15);
+        ctx.moveTo(rx + 2, footY);
+        ctx.lineTo(rx + 4, footY - 15);
+        ctx.stroke();
+        // torso
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(rx, footY - 15);
+        ctx.quadraticCurveTo(rx + 6, footY - 24, rx + 4, footY - 32);
+        ctx.stroke();
+        // arms pumping
+        ctx.lineWidth = 3.5;
+        const armSwing = Math.sin(this.dist * 0.9) * 5;
+        ctx.beginPath();
+        ctx.moveTo(rx + 4, footY - 24);
+        ctx.lineTo(rx + 2 + armSwing, footY - 18);
+        ctx.moveTo(rx + 4, footY - 22);
+        ctx.lineTo(rx + 10 - armSwing, footY - 16);
+        ctx.stroke();
+        // head
+        ctx.fillStyle = 'rgba(12, 9, 7, 0.95)';
+        ctx.beginPath();
+        ctx.arc(rx + 5, footY - 38, 5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+// ============================================================================
 // Registry
 // ============================================================================
 
@@ -1903,4 +2152,5 @@ const THEMES = {
     'birds': new BirdsTheme(),
     'bokeh': new BokehTheme(),
     'aurora': new AuroraTheme(),
+    'temple': new TempleRunTheme(),
 };
