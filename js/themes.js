@@ -1443,16 +1443,16 @@ class BirdsTheme extends Theme {
     // with the wingbeat.
     update(particle, audioBoost, width, height, speedValue) {
         const time = Date.now() * 0.001;
-        const flap = Math.sin(time * 3.0 + particle.z * 6);
+        // fast, urgent hovering flap (flappy-bird style)
+        const flap = Math.sin(time * 5.5 + particle.z * 6);
 
         if (particle.baseY === undefined) particle.baseY = Math.random() * height;
 
-        // fly rightward; each bird's speed scales a little with its size
-        const speed = (2.0 + particle.size * 0.35) * Math.max(speedValue, 0.1) * audioBoost;
-        particle.x += speed;
-
-        // gentle altitude glide + a bob synced to the wingbeat
-        particle.y = particle.baseY + Math.sin(time * 0.5 + particle.z * 2.7) * 10 + flap * 1.4;
+        // hover in place: strong rise-and-fall locked to the wingbeat, with a
+        // gentle altitude glide and only a very slow lateral drift
+        const bob = 7 * (0.7 + particle.size * 0.2);
+        particle.y = particle.baseY + Math.sin(time * 0.4 + particle.z * 2.7) * 12 + flap * bob;
+        particle.x += 0.5 * Math.max(speedValue, 0.1) * audioBoost;
 
         if (particle.x > width + 40) {
             particle.x = -40;
@@ -1462,12 +1462,13 @@ class BirdsTheme extends Theme {
     draw(ctx, particle, width, height) {
         const s = 0.8 + particle.size * 0.3; // per-bird scale so flocks have depth
         const time = Date.now() * 0.001;
-        const flap = Math.sin(time * 3.0 + particle.z * 6);
+        const flap = Math.sin(time * 5.5 + particle.z * 6);
         const color = particle.color;
 
         ctx.save();
         ctx.translate(particle.x, particle.y);
-        ctx.rotate(flap * 0.05); // slight nose-rock with the beat
+        // pitch like flappy bird: nose up while rising, nose down while falling
+        ctx.rotate(flap * 0.13);
 
         // --- tail feathers ---
         ctx.fillStyle = color;
