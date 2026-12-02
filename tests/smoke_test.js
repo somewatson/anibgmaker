@@ -157,6 +157,23 @@ try {
     console.error(`  FAIL birds crash/respawn: ${e.message}`);
 }
 
+// A "smart" bird should glide its cruising altitude toward the next gap
+try {
+    sandbox.__appState.theme = 'birds';
+    sandbox.__init();
+    const b = sandbox.__particles()[0];
+    sandbox.__THEMES['birds'].obstacles = [{ x: 400, gapT: 100, gapB: 300 }]; // gap center 200
+    b.x = 100; b.size = 2;
+    b.fly = { mode: 'hover', baseY: 500, grace: 0, crashT: 0, vy: 0, rot: 0, spin: 0, burst: [], smart: true };
+    const before = b.fly.baseY;
+    for (let i = 0; i < 60; i++) sandbox.__animate();
+    if (!(b.fly.baseY < before)) throw new Error('smart bird did not glide toward the gap');
+    console.log('  OK  birds smart-gap seeking');
+} catch (e) {
+    failures++;
+    console.error(`  FAIL birds smart-gap: ${e.message}`);
+}
+
 // Exercise the unknown-theme fallback path
 try {
     sandbox.__appState.theme = 'nonexistent';

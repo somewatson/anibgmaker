@@ -113,7 +113,10 @@ resize();
 
 function init() {
     particles = [];
-    const count = appState.count;
+    // the birds theme reads best with a lighter flock
+    const count = appState.theme === 'birds'
+        ? Math.min(appState.count, 26)
+        : appState.count;
     for (let i = 0; i < count; i++) {
         particles.push(new Particle());
     }

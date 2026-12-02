@@ -1460,7 +1460,8 @@ class BirdsTheme extends Theme {
                 vy: 0,
                 rot: 0,
                 spin: 0,
-                burst: []
+                burst: [],
+                smart: Math.random() < 0.7        // some birds seek the gaps
             };
         }
         const f = particle.fly;
@@ -1474,6 +1475,17 @@ class BirdsTheme extends Theme {
             if (particle.x > width + 40) particle.x = -40;
 
             if (f.grace > 0) f.grace--;
+
+            // "smart" birds glide toward the next gap so they can survive
+            if (f.grace <= 0 && f.smart) {
+                const next = this.nextPipeFor(particle.x);
+                if (next) {
+                    const targetY = (next.gapT + next.gapB) / 2;
+                    const d = targetY - f.baseY;
+                    const step = 2.4 * (0.7 + particle.size * 0.25) * audioBoost;
+                    f.baseY += Math.max(-step, Math.min(step, d));
+                }
+            }
 
             if (f.grace <= 0 && this.hitsPipe(particle.x, particle.y, s)) {
                 this.crash(particle);
@@ -1502,6 +1514,14 @@ class BirdsTheme extends Theme {
                 particle.y = f.baseY;
             }
         }
+    }
+
+    // the next pipe the bird will reach (nearest obstacle to its right)
+    nextPipeFor(bx) {
+        for (const p of this.obstacles) {
+            if (p.x > bx) return p;
+        }
+        return null;
     }
 
     hitsPipe(bx, by, s) {
